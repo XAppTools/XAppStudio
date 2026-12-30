@@ -121,6 +121,12 @@ Publish-ToolPack rust "$work/compiler" @("rust/bin/rustc$ext","rust/bin/cargo$ex
 $managed = "$work/managed"
 New-Item -ItemType Directory -Path $managed | Out-Null
 Copy-Item -Recurse -LiteralPath $env:DOTNET_INSTALL_DIR -Destination "$managed/dotnet"
-Copy-Item -Recurse -LiteralPath $PSHOME -Destination "$managed/pwsh"
+if ($IsLinux) {
+    # Preserve executable bits and compatibility symlinks even when their targets are absent.
+    /usr/bin/cp -a -- "$PSHOME/." "$managed/pwsh"
+    if ($LASTEXITCODE) { throw 'Cannot copy PowerShell into the .NET tool pack' }
+} else {
+    Copy-Item -Recurse -LiteralPath $PSHOME -Destination "$managed/pwsh"
+}
 Publish-ToolPack dotnet $managed @("dotnet/dotnet$ext","pwsh/pwsh$ext")
 "XAPP_PACKS=$($packs | ConvertTo-Json -Compress)" >> $env:GITHUB_ENV

@@ -46,6 +46,13 @@ foreach ($pass in 'first','cached') {
     foreach ($pack in $packs.dotnet,$packs.ibtool) {
         if (!(Test-Path "$data/tools/$($pack.sha256)")) { throw "Missing $($pack.name)" }
     }
+    if ($IsLinux) {
+        $shell = "$data/tools/$($packs.dotnet.sha256)/pwsh/pwsh"
+        $version = & $shell -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()'
+        if ($LASTEXITCODE -or $version -ne $PSVersionTable.PSVersion.ToString()) {
+            throw "Failed $pass PowerShell check. Got version '$version'"
+        }
+    }
     $ibDir = "$data/tools/$($packs.ibtool.sha256)/ibtool"
     if (!(Test-Path -LiteralPath "$ibDir/LICENSE-Paron" -PathType Leaf)) { throw 'Missing Interface Builder attribution' }
     $compiler = if ($IsWindows) { "$ibDir/xapp-ibtool.exe" } else { "$ibDir/xapp-ibtool" }
