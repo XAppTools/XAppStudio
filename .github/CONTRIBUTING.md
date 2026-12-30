@@ -27,7 +27,7 @@ Run `pwsh -File ./components.ps1` from XAppStudio to prepare the sibling reposit
 | `crates/studio` | XAppStudio CLI, GUI and project builds. |
 | `../xsigner` | Apple authentication, signing, provisioning and packages. |
 | `../xstore` | Stores accounts and protects local secrets. |
-| `../xusb` | Handles device images and USB screen mirroring. |
+| `../xdevice` | Handles device images and USB screen mirroring. |
 | `../xsigner/toolchain/vendor/decompress` | Handles archive extraction with a modified version of `decompress`. |
 
 ### Building

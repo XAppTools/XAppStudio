@@ -80,7 +80,7 @@ uuid = { version = "1.3", features = ["v4", "fast-rng"] }
 winresource = "0.1"
 xsigner = { path = "../xsigner" }
 xstore = { path = "../xstore" }
-xusb = { path = "../xusb" }
+xdevice = { path = "../xdevice" }
 xz2 = "0.1.7"
 zip = "8.6"
 

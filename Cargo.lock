@@ -7719,10 +7719,10 @@ dependencies = [
  "uuid",
  "winresource",
  "xcoreml",
+ "xdevice",
  "xlocale",
  "xsigner",
  "xstore",
- "xusb",
  "xz2",
  "zip",
 ]
@@ -7755,6 +7755,23 @@ name = "xcursor"
 version = "0.3.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
+
+[[package]]
+name = "xdevice"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "hex",
+ "idevice",
+ "plist",
+ "reqwest 0.13.5",
+ "rust_h265",
+ "sha2 0.11.3",
+ "tokio",
+ "uuid",
+ "xlocale",
+]
 
 [[package]]
 name = "xkbcommon-dl"
@@ -7860,23 +7877,6 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "windows-sys 0.61.2",
- "xlocale",
-]
-
-[[package]]
-name = "xusb"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "flate2",
- "hex",
- "idevice",
- "plist",
- "reqwest 0.13.5",
- "rust_h265",
- "sha2 0.11.3",
- "tokio",
- "uuid",
  "xlocale",
 ]
 

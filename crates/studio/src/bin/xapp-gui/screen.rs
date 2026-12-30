@@ -10,7 +10,7 @@ use std::{
 };
 use tokio::sync::Notify;
 use xapp_signer::tr;
-use xusb::mirror::Input;
+use xdevice::mirror::Input;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {

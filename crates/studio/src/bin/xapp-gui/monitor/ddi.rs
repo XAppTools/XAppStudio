@@ -5,8 +5,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use xapp_signer::commands::build::sdk;
-pub use xusb::ddi::Device;
-use xusb::ddi::{self, Action as Operation, Image};
+pub use xdevice::ddi::Device;
+use xdevice::ddi::{self, Action as Operation, Image};
 
 #[derive(Clone)]
 pub enum Event {

@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 if (!$env:GITHUB_ACTIONS) { throw 'Use this script in GitHub Actions.' }
 $env:CARGO_TARGET_DIR = Join-Path $PWD 'target/components'
-foreach ($name in 'xsigner','xstore','xusb','xcoreml','xlocale','xibtool','xactool') {
+foreach ($name in 'xsigner','xstore','xdevice','xcoreml','xlocale','xibtool','xactool') {
     $manifest = "../$name/Cargo.toml"
     cargo fetch --locked --manifest-path $manifest
     if ($LASTEXITCODE) { throw "Cannot fetch dependencies for $name" }

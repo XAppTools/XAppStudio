@@ -52,7 +52,7 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["process"] }
 uuid.workspace = true
 xstore.workspace = true
-xusb.workspace = true
+xdevice.workspace = true
 xz2.workspace = true
 zip.workspace = true
 

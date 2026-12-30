@@ -20,7 +20,7 @@ Cargo reads the five libraries directly from their checkouts, including uncommit
 | [xcoreml](https://github.com/XAppTools/xcoreml) | Core ML resources |
 | [xlocale](https://github.com/XAppTools/xlocale) | Translation macros and language selection |
 | [xstore](https://github.com/XAppTools/xstore) | Account storage |
-| [xusb](https://github.com/XAppTools/xusb) | USB device operations |
+| [xdevice](https://github.com/XAppTools/xdevice) | USB device operations |
 
 To coordinate a change, publish the component commit first. Record its full commit ID in `components.lock`, update Cargo.lock if required and include the application changes in the same review. Never copy a sibling source tree into XAppStudio.
 

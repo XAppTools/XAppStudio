@@ -11,7 +11,7 @@ use tokio::{
     sync::{Notify, mpsc},
     time::timeout,
 };
-use xusb::mirror::{self, Command, Event as Message, Input, Layout};
+use xdevice::mirror::{self, Command, Event as Message, Input, Layout};
 
 #[derive(Clone)]
 pub struct Display {
