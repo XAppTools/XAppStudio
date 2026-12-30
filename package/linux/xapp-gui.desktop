@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=XAppStudio
+Comment=Build, inspect, sign and install iOS applications
+Categories=Development;
+Icon=xapp-gui
+Exec=xapp-gui
+Terminal=false

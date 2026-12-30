@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export APPDIR
+case "${1-}" in
+    --xapp-install)
+        shift
+        exec pwsh -NoProfile -NonInteractive -File "$APPDIR/usr/share/xapp-signer/install.ps1" "$@"
+        ;;
+    --cli)
+        shift
+        exec "$APPDIR/usr/bin/xapp-signer" "$@"
+        ;;
+    *) exec "$APPDIR/usr/bin/xapp-gui" "$@" ;;
+esac

@@ -1,0 +1,43 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1; objectVersion = 77;
+ objects = {
+   ROOT = { isa = PBXProject; targets = (HOST,EXT,); mainGroup = G; buildConfigurationList = PC; };
+   G = { isa = PBXGroup; children = (A,W,); sourceTree = "<group>"; };
+   A = { isa = PBXGroup; path = "App Code"; children = (M,R,); sourceTree = "<group>"; };
+   M = { isa = PBXFileReference; path = main.m; sourceTree = "<group>"; };
+   R = { isa = PBXFileReference; path = labels.txt; sourceTree = "<group>"; };
+   W = { isa = PBXFileSystemSynchronizedRootGroup; path = Widget; sourceTree = "<group>"; exceptions = (SKIP,); };
+   SKIP = { isa = PBXFileSystemSynchronizedBuildFileExceptionSet; target = EXT; membershipExceptions = (ignored.m,); };
+   HOST /* Example */ = { isa = PBXNativeTarget; name = Example; productType = "com.apple.product-type.application"; productReference = P;
+     buildConfigurationList = HC; buildPhases = (SRC,DATA,EMBED,); dependencies = (D,); };
+   EXT = { isa = PBXNativeTarget; name = ProgressWidget; productType = "com.apple.product-type.app-extension"; productReference = Q;
+     buildConfigurationList = WC; buildPhases = (); fileSystemSynchronizedGroups = (W,); };
+   D = { isa = PBXTargetDependency; target = EXT; };
+   P = { isa = PBXFileReference; path = Example.app; sourceTree = BUILT_PRODUCTS_DIR; };
+   Q = { isa = PBXFileReference; path = ProgressWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+   BUILD = { isa = PBXBuildFile; fileRef = M; };
+   RES = { isa = PBXBuildFile; fileRef = R; };
+   PLUGIN = { isa = PBXBuildFile; fileRef = Q; };
+   SRC = { isa = PBXSourcesBuildPhase; files = (BUILD,); };
+   DATA = { isa = PBXResourcesBuildPhase; files = (RES,); };
+   EMBED = { isa = PBXCopyFilesBuildPhase; dstSubfolderSpec = 13; files = (PLUGIN,); };
+   PC = { isa = XCConfigurationList; buildConfigurations = (PROJECT,); };
+   HC = { isa = XCConfigurationList; buildConfigurations = (APPSET,); };
+   WC = { isa = XCConfigurationList; buildConfigurations = (WIDGETSET,); };
+   PROJECT = { isa = XCBuildConfiguration; name = Release; buildSettings = {
+     IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; CURRENT_PROJECT_VERSION = 7; MARKETING_VERSION = 2.3;
+     PRODUCT_NAME = "$(TARGET_NAME)"; BASE_ID = com.example.progress; CLANG_ENABLE_OBJC_ARC = YES;
+   }; };
+   APPSET = { isa = XCBuildConfiguration; name = Release; buildSettings = {
+     PRODUCT_BUNDLE_IDENTIFIER = "$(BASE_ID)"; GENERATE_INFOPLIST_FILE = YES;
+     INFOPLIST_KEY_NSHealthShareUsageDescription = "Read the selected health data.";
+     CODE_SIGN_ENTITLEMENTS = "App Code/App.entitlements";
+   }; };
+   WIDGETSET = { isa = XCBuildConfiguration; name = Release; buildSettings = {
+     PRODUCT_BUNDLE_IDENTIFIER = "$(BASE_ID).widget"; INFOPLIST_FILE = Widget/Info.plist;
+     CODE_SIGN_ENTITLEMENTS = Widget/Widget.entitlements;
+   }; };
+ };
+ rootObject = ROOT;
+}

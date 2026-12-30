@@ -1,0 +1,28 @@
+[submodule "crates/xlocale"]
+	path = crates/xlocale
+	url = https://github.com/XAppTools/xlocale.git
+	branch = main
+[submodule "crates/xcoreml"]
+	path = crates/xcoreml
+	url = https://github.com/XAppTools/xcoreml.git
+	branch = main
+[submodule "crates/xibtool"]
+	path = crates/xibtool
+	url = https://github.com/XAppTools/xibtool.git
+	branch = main
+[submodule "crates/xactool"]
+	path = crates/xactool
+	url = https://github.com/XAppTools/xactool.git
+	branch = main
+[submodule "crates/xstore"]
+	path = crates/xstore
+	url = https://github.com/XAppTools/xstore.git
+	branch = main
+[submodule "crates/xusb"]
+	path = crates/xusb
+	url = https://github.com/XAppTools/xusb.git
+	branch = main
+[submodule "crates/xsigner"]
+	path = crates/xsigner
+	url = https://github.com/XAppTools/xsigner.git
+	branch = main

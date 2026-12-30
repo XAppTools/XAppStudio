@@ -1,0 +1,69 @@
+[package]
+name = "xapp-signer"
+default-run = "xapp-signer"
+edition.workspace = true
+version = "0.1.0"
+license = "Apache-2.0"
+
+[build-dependencies]
+tiny-skia.workspace = true
+winresource.workspace = true
+
+[dependencies]
+xsigner = { path = "../xsigner" }
+gui.workspace = true
+xcoreml.workspace = true
+xlocale.workspace = true
+anyhow.workspace = true
+apple-codesign.workspace = true
+clap.workspace = true
+decompress.workspace = true
+dialoguer.workspace = true
+dirs.workspace = true
+env_logger.workspace = true
+flate2.workspace = true
+futures.workspace = true
+glob.workspace = true
+goblin.workspace = true
+heifer.workspace = true
+hex.workspace = true
+iced.workspace = true
+idevice.workspace = true
+image.workspace = true
+json5.workspace = true
+log.workspace = true
+omnisette.workspace = true
+open.workspace = true
+percent-encoding.workspace = true
+plist.workspace = true
+quick-xml.workspace = true
+rcgen.workspace = true
+reqwest.workspace = true
+rfd.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+serde.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+shlex.workspace = true
+single-instance.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["process"] }
+uuid.workspace = true
+xstore.workspace = true
+xusb.workspace = true
+xz2.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+# Generate HEIC photos in memory for offline thumbnail tests.
+heifer = { workspace = true, features = ["encoder"] }
+# Exercise the Iced widget tree and pointer events without opening a native window.
+iced = { workspace = true, features = ["advanced"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+iced = { workspace = true, features = ["x11", "wayland"] }
+
+[target.'cfg(windows)'.dependencies]
+reqwest = { workspace = true, default-features = true, features = ["native-tls"] }

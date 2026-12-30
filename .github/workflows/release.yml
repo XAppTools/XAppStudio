@@ -1,0 +1,83 @@
+name: Release
+on:
+  push:
+    tags: ['v[0-9][0-9].[0-9][0-9].[0-9][0-9]']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      number: ${{ steps.date.outputs.number }}
+    steps:
+      - id: date
+        if: github.event_name == 'push'
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import datetime, os
+          version = os.environ["GITHUB_REF_NAME"][1:]
+          datetime.datetime.strptime("20" + version, "%Y.%m.%d")
+          print("number=" + version)
+          PY
+  verify:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      release_version: ${{ needs.version.outputs.number }}
+  release:
+    needs: verify
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: XApp-Signer-*
+          merge-multiple: true
+          path: upload
+      - name: Verify release files
+        working-directory: upload
+        run: |
+          set -euo pipefail
+          for arch in x64 arm64; do
+            test -s "XApp-Signer-windows-$arch-setup.exe"
+            tr -d '\r' < "SHA256SUMS-windows-$arch" | cut -c67- | grep -Fx "XApp-Signer-windows-$arch-setup.exe"
+          done
+          for arch in x86_64 aarch64; do
+            test -s "XApp-Signer-linux-$arch.AppImage"
+            cut -c67- "SHA256SUMS-linux-$arch" | grep -Fx "XApp-Signer-linux-$arch.AppImage"
+          done
+          for host in windows-x64 windows-arm64 linux-x86_64 linux-aarch64; do
+            for group in swift rust dotnet ibtool; do
+              asset="XApp-Tools-$host-$group.tar.gz"
+              test -s "$asset"
+              grep -Fq "  $asset" "SHA256SUMS-$host"
+            done
+          done
+          cat SHA256SUMS-windows-{x64,arm64} SHA256SUMS-linux-{x86_64,aarch64} > SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
+        with:
+          files: |
+            upload/XApp-Signer-windows-*-setup.exe
+            upload/XApp-Signer-linux-*.AppImage
+            upload/xapp-signer-linux-*
+            upload/xapp-gui-linux-*
+            upload/XApp-Tools-*.tar.gz
+            upload/SHA256SUMS
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false

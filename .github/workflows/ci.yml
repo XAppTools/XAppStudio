@@ -1,0 +1,256 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      component_patch:
+        type: string
+        default: ''
+      release_version:
+        type: string
+        default: ''
+
+env:
+  XAPP_RELEASE_VERSION: ${{ inputs.release_version }}
+
+permissions:
+  contents: read
+
+jobs:
+  apple-catalogs:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Check out candidate components
+        if: inputs.component_patch != ''
+        shell: bash
+        env:
+          COMPONENT_PATCH: ${{ inputs.component_patch }}
+        run: bash .github/checkout-components.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo fetch --locked
+      - run: cargo test --locked --offline -p xactool --test apple --test reference
+      - run: cargo rustc --locked --offline -p xactool --lib --features swift --crate-type cdylib
+      - run: swift test --package-path crates/xactool/swift -Xlinker -L -Xlinker "$PWD/target/debug" -Xlinker -rpath -Xlinker "$PWD/target/debug"
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Check out candidate components
+        if: inputs.component_patch != ''
+        shell: bash
+        env:
+          COMPONENT_PATCH: ${{ inputs.component_patch }}
+        run: bash .github/checkout-components.sh
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-dotnet@v5
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/xapp-dotnet
+        with:
+          dotnet-version: '11.0.x'
+      - name: Prepare Inno Setup 6.4.3
+        run: |
+          $setup = "$env:RUNNER_TEMP\inno.exe"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_4_3/innosetup-6.4.3.exe -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne 'F3C42116542C4CC57263C5BA6C4FEABFC49FE771F2F98A79D2F7628B8762723B') { throw 'Invalid Inno Setup checksum' }
+          $compiler = "$env:RUNNER_TEMP\inno"
+          $process = Start-Process $setup -ArgumentList "/CURRENTUSER /PORTABLE=1 /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$compiler`"" -Wait -WindowStyle Hidden -PassThru
+          if ($process.ExitCode -or !(Test-Path "$compiler\ISCC.exe")) { throw 'Inno Setup unavailable' }
+          "ISCC=$compiler\ISCC.exe" >> $env:GITHUB_ENV
+      - name: Install assembler for Intel targets
+        if: matrix.arch != 'arm64'
+        run: |
+          choco install nasm -y --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
+      - run: cargo fetch --locked
+      - run: cargo test --locked --offline --profile windows --target ${{ matrix.target }} -p xapp-signer -p xsigner -p xcoreml -p xstore -p xusb --lib --bins
+      - if: matrix.arch == 'x64'
+        run: cargo test --locked --offline --profile windows --target ${{ matrix.target }} -p xapp-signer --test build_cli --test localization
+      - if: matrix.arch == 'x64'
+        run: cargo test --locked --offline --profile windows --target ${{ matrix.target }} -p xapp-signer --test ios missing_health_description_and_script_are_explicit_blockers
+      - run: cargo test --locked --offline --profile windows --target ${{ matrix.target }} -p omnisette --no-default-features --features remote-anisette-v3 --lib offline_state
+      - run: cargo test --locked --offline --profile windows -p xibtool -p xactool
+      - name: Prepare verified tool downloads for the installer
+        shell: pwsh
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/xapp-dotnet
+        run: ./package/toolchains.ps1 -Arch ${{ matrix.arch }}
+      - name: Build Windows installer
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $Arch = $env:ARCH
+          $stage = Join-Path $env:RUNNER_TEMP 'windows-package'
+          $payload = Join-Path $stage 'payload'
+          $component = if ($Arch -eq 'arm64') { 'ARM64' } else { 'x86.x64' }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.$component -property installationPath
+          if (!$vs) { throw "Installa gli strumenti C++ $Arch di Visual Studio." }
+          $crt = Get-Item "$vs\VC\Redist\MSVC\*\$Arch\Microsoft.VC*.CRT\vcruntime140.dll" |
+              Sort-Object { [version]$_.Directory.Parent.Parent.Name } -Descending | Select-Object -First 1
+          if (!$crt) { throw "Installa il runtime ridistribuibile MSVC $Arch con Visual Studio." }
+          $messages = cargo build --locked --offline --profile windows -p xapp-signer --bins --message-format=json-render-diagnostics | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Compilazione XAppStudio non riuscita.' }
+          $bins = @($messages | Where-Object { $_.executable -and $_.target.name -in 'xapp-signer','xapp-gui' })
+          if ($bins.Count -ne 2) { throw 'Eseguibili XApp mancanti.' }
+          [void][IO.Directory]::CreateDirectory("$env:GITHUB_WORKSPACE\dist")
+          $runtime = @($bins.executable) + $crt.FullName
+          $docs = @('README.md','LICENSE','crates\xsigner\toolchain\vendor\omnisette\LICENSE','package\windows\LICENSE.ChineseSimplified')
+          $metadata = cargo metadata --locked --offline --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Metadati Cargo non disponibili.' }
+          $app = $metadata.packages | Where-Object name -eq 'xapp-signer'
+          $out = ($messages | Where-Object { $_.package_id -eq $app.id -and $_.reason -eq 'build-script-executed' }).out_dir
+          $files = $docs + @(
+              'install.ps1','setup-assets.ps1','setup-ibtool.ps1','toolchain\assetkit\xactool.exe'
+          )
+          [void][IO.Directory]::CreateDirectory("$payload\dist")
+          [void][IO.Directory]::CreateDirectory("$payload\crates")
+          Copy-Item -LiteralPath $runtime -Destination "$payload\dist"
+          foreach ($file in $files) {
+              $dest = Join-Path $payload $file
+              [void][IO.Directory]::CreateDirectory((Split-Path $dest))
+              Copy-Item -LiteralPath $file -Destination $dest
+          }
+          foreach ($crate in 'xibtool','xactool') {
+              $source = "$env:RUNNER_TEMP\xapp-tools\$crate"
+              Copy-Item -Recurse -LiteralPath $source -Destination "$payload\crates\$crate"
+              $files += @(Get-ChildItem -LiteralPath "$payload\crates\$crate" -File -Recurse |
+                  ForEach-Object { [IO.Path]::GetRelativePath($payload, $_.FullName) })
+          }
+          $installed = $files + @($runtime | ForEach-Object { 'dist\' + (Split-Path $_ -Leaf) })
+          $installed | ForEach-Object { "CheckFile('$_', FreshInstall);" } | Set-Content "$stage\files.iss"
+          foreach ($language in 'it','en','es','fr','zh','ja') {
+              Set-Content "$stage\$language.txt" $language -Encoding ascii -NoNewline
+          }
+          $version = $app.version
+          if ($env:XAPP_RELEASE_VERSION) { $version = $env:XAPP_RELEASE_VERSION }
+          if ((& "$payload\dist\xapp-signer.exe" --version) -ne "xapp-signer $version") { throw 'Unexpected release version' }
+          & $env:ISCC /Q "/DArch=$Arch" "/DAppVersion=$version" "/DStage=$stage" "/DIconFile=$out\xapp.ico" ".\package\windows\installer.iss"
+          if ($LASTEXITCODE) { throw 'Creazione installer non riuscita.' }
+          $setup = "XApp-Signer-windows-$Arch-setup.exe"
+          $hash = (Get-FileHash -LiteralPath "$stage\$setup").Hash.ToLowerInvariant()
+          "$hash  $setup" | Add-Content "dist\SHA256SUMS-windows-$Arch" -Encoding ascii
+          Copy-Item -LiteralPath "$stage\$setup" -Destination dist
+      - name: Verify installation, update and removal
+        run: |
+          & ".\package\windows\verify.ps1"
+      - name: Verify first and offline builds without host compilers
+        run: ./package/verify-tools.ps1 -Cli "$env:RUNNER_TEMP/windows-package/payload/dist/xapp-signer.exe"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: XApp-Signer-windows-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            dist/XApp-Signer-windows-${{ matrix.arch }}-setup.exe
+            dist/SHA256SUMS-windows-${{ matrix.arch }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: XApp-Signer-tools-windows-${{ matrix.arch }}
+          compression-level: 0
+          if-no-files-found: error
+          path: dist/XApp-Tools-windows-${{ matrix.arch }}-*.tar.gz
+
+  linux:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Check out candidate components
+        if: inputs.component_patch != ''
+        shell: bash
+        env:
+          COMPONENT_PATCH: ${{ inputs.component_patch }}
+        run: bash .github/checkout-components.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-dotnet@v5
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/xapp-dotnet
+        with:
+          dotnet-version: '11.0.x'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libssl-dev liblzma-dev libwayland-dev nasm clang llvm fonts-dejavu-core xvfb xauth xdotool
+      - run: cargo fetch --locked
+      - run: cargo test --locked --offline -p xapp-signer -p xsigner -p xcoreml -p xstore -p xusb --lib --bins
+      - run: cargo test --locked --offline -p omnisette --no-default-features --features remote-anisette-v3 --lib offline_state
+      - run: cargo test --locked --offline -p xapp-signer --test build_cli --test localization
+      - name: Plan, compile and sign local iOS fixtures
+        run: |
+          cargo test --locked --offline -p xapp-signer --test ios -- \
+            missing_health_description_and_script_are_explicit_blockers \
+            compiled_resource_directories_remain_intact_in_the_ipa \
+            apple_json5_and_openstep_plan_and_build_the_same_products \
+            advanced_options_modify_only_the_exported_app \
+            export_original_and_sign_local_app_and_widget
+      - run: cargo test --locked --offline -p xibtool -p xactool
+      - name: Prepare verified tool downloads for the installer
+        shell: pwsh
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/xapp-dotnet
+        run: ./package/toolchains.ps1 -Arch ${{ matrix.arch }}
+      - run: make linux PROFILE=release APPIMAGE=1
+      - name: Verify first and offline builds without host compilers
+        shell: pwsh
+        run: ./package/verify-tools.ps1 -Cli "dist/xapp-signer-linux-${{ matrix.arch }}"
+      - name: Verify Linux tools, renewals and package
+        run: |
+          pwsh -NoProfile -File ./crates/studio/src/commands/build/dotnet/paths.tests.ps1
+          pwsh -NoProfile -File ./crates/studio/src/commands/build/dotnet/runtime-image.tests.ps1
+          pwsh -NoProfile -File ./package/linux/renewals.tests.ps1
+          xvfb-run -a bash package/linux/verify.sh "dist/XApp-Signer-linux-${{ matrix.arch }}.AppImage"
+      - run: |
+          dist/xapp-signer-linux-${{ matrix.arch }} --version
+          if [ -n "$XAPP_RELEASE_VERSION" ]; then
+            test "$(dist/xapp-signer-linux-${{ matrix.arch }} --version)" = "xapp-signer $XAPP_RELEASE_VERSION"
+          fi
+          cd dist
+          sha256sum XApp-Signer-linux-*.AppImage xapp-signer-linux-* xapp-gui-linux-* >> SHA256SUMS-linux-${{ matrix.arch }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: XApp-Signer-linux-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            dist/*
+            !dist/XApp-Tools-*.tar.gz
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: XApp-Signer-tools-linux-${{ matrix.arch }}
+          compression-level: 0
+          if-no-files-found: error
+          path: dist/XApp-Tools-linux-${{ matrix.arch }}-*.tar.gz

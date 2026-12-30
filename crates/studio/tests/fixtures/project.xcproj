@@ -1,0 +1,118 @@
+{
+  "default-configuration": "Release",
+  "configurations": [
+    "Debug",
+    { "name": "Release", "file": { "anchor": "Config", "relative-path": "Common.xcconfig" } },
+  ],
+  "localizations": {
+    "development": "en",
+    "supported": [
+      "en",
+      "it",
+    ],
+  },
+  "files": [
+    { "kind": "folder", "path": "Config" },
+    {
+      "kind": "group",
+      "path": "App Code",
+      "children": [
+        { "path": "main.m", "target-membership": [ { "build-phase": "Example/compile-sources", "platforms": [ "ios" ], "arguments": "-DLOCAL=7" } ] },
+        { "path": "labels.txt", "target-membership": [ "Example/resources" ] },
+        { "path": "Desktop.m", "target-membership": [ { "build-phase": "Example/compile-sources", "platforms": [ "macos" ] } ] },
+        {
+          "kind": "variant-group",
+          "name": "Strings.strings",
+          "target-membership": [
+            "Example/resources",
+          ],
+          "children": [
+            {
+              "path": "en.lproj/Strings.strings",
+            }, {
+              "path": "it.lproj/Strings.strings",
+            },
+          ],
+        },
+      ],
+    }, {
+      "kind": "folder",
+      "path": "Widget",
+      "target-membership": [
+        "ProgressWidget",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "ProgressWidget",
+          "compiler-flags": {
+            "entry.c": "-DWIDGET=1",
+          },
+          "exclusions": [
+            "ignored.m",
+          ],
+        },
+      ],
+    }, {
+      "kind": "group",
+      "name": "Products",
+      "children": [
+        { "path": "<PRODUCTS>/Example.app" },
+        { "path": "<PRODUCTS>/ProgressWidget.appex", "target-membership": [ "Example/copy/Embed" ] },
+      ],
+    },
+    { "path": "Host.xcconfig", "id": "001122334455667788990011" },
+  ],
+  "targets": [
+    {
+      "name": "Example",
+      "id": "111111111111111111111111",
+      "product": "Products/Example.app",
+      "product-type": "application",
+      "specialized-configurations": [
+        { "name": "Release", "file": "id:001122334455667788990011" },
+      ],
+      "dependencies": [
+        "ProgressWidget",
+      ],
+      "build-phases": [
+        "compile-sources",
+        "resources",
+        {
+          "kind": "copy",
+          "name": "Embed",
+          "bundle-base-path": "plugins-directory",
+        },
+      ],
+      "build-settings": {
+        "CODE_SIGN_ENTITLEMENTS": "App Code/App.entitlements",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_KEY_NSHealthShareUsageDescription": "Read the selected health data.",
+        "PRODUCT_BUNDLE_IDENTIFIER": "$(BASE_ID)",
+      },
+    }, {
+      "name": "ProgressWidget",
+      "id": "222222222222222222222222",
+      "product": "Products/ProgressWidget.appex",
+      "product-type": "app-extension",
+      "build-phases": [
+        "compile-sources",
+        "resources",
+      ],
+      "build-settings": {
+        "CODE_SIGN_ENTITLEMENTS": "Widget/Widget.entitlements",
+        "INFOPLIST_FILE": "Widget/Info.plist",
+        "PRODUCT_BUNDLE_IDENTIFIER": "$(BASE_ID).widget",
+      },
+    },
+  ],
+  "build-settings": {
+    "BASE_ID": "com.example.progress",
+    "CLANG_ENABLE_OBJC_ARC": "YES",
+    "CURRENT_PROJECT_VERSION": "7",
+    "CURRENT_PROJECT_VERSION[config=Debug]": "8",
+    "IPHONEOS_DEPLOYMENT_TARGET": "27.0",
+    "MARKETING_VERSION": "2.3",
+    "PRODUCT_NAME": "$(TARGET_NAME)",
+    "SDKROOT": "iphoneos",
+  },
+}

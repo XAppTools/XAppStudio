@@ -1,0 +1,42 @@
+[package]
+name = "gui"
+edition.workspace = true
+version = "0.1.0"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+iced = { workspace = true, features = ["advanced"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+iced = { workspace = true, features = ["x11", "wayland"] }
+
+[lints.clippy]
+default_trait_access = "deny"
+filter_map_next = "deny"
+from_over_into = "deny"
+large_enum_variant = "allow"
+manual_let_else = "deny"
+map_entry = "allow"
+match_wildcard_for_single_variants = "deny"
+needless_borrow = "deny"
+new_without_default = "deny"
+redundant_closure_for_method_calls = "deny"
+result_large_err = "allow"
+semicolon_if_nothing_returned = "deny"
+trivially_copy_pass_by_ref = "deny"
+type_complexity = "allow"
+unused_async = "deny"
+useless_conversion = "deny"
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_code = "deny"
+unused_results = "deny"
+
+[lints.rust.rust_2018_idioms]
+level = "deny"
+priority = -1
+
+[lints.rustdoc]
+broken_intra_doc_links = "forbid"

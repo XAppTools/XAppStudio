@@ -1,0 +1,63 @@
+name: Sync components
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-components
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      patch: ${{ steps.resolve.outputs.patch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          git submodule update --remote --checkout --jobs 7
+          if git diff --quiet -- crates; then exit 0; fi
+          cargo metadata --format-version 1 > /dev/null
+          git add -u -- Cargo.lock crates
+          git diff --cached --submodule=short --binary | gzip -c | base64 -w0 > "$RUNNER_TEMP/patch"
+          echo "patch=$(cat "$RUNNER_TEMP/patch")" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: resolve
+    if: needs.resolve.outputs.patch != ''
+    uses: ./.github/workflows/ci.yml
+    with:
+      component_patch: ${{ needs.resolve.outputs.patch }}
+
+  integrate:
+    needs: [resolve, verify]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+      - name: Commit only the tested revisions
+        env:
+          COMPONENT_PATCH: ${{ needs.resolve.outputs.patch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$COMPONENT_PATCH" | base64 -d | gzip -d | git apply --cached
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update tested XAppTools components"
+          git push origin HEAD:main

@@ -1,0 +1,51 @@
+{
+  "default-configuration": "Release",
+  "configurations": [
+    "Release",
+  ],
+  "localizations": {
+    "development": "en",
+  },
+  "packages": [
+    {
+      "kind": "local",
+      "path": "Packages/CounterKit",
+    }, {
+      "kind": "remote",
+      "repository": "https://example.invalid/Unused.git",
+      "version": {
+        "up-to-next-major-version": "1.0.0",
+      },
+    },
+  ],
+  "files": [
+    { "path": "App Code/main.m", "target-membership": [ "Main/compile-sources" ] },
+  ],
+  "targets": [
+    {
+      "name": "Main",
+      "id": "111111111111111111111111",
+      "product-type": "application",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+      ],
+      "package-product-members": [
+        {
+          "package": "CounterKit",
+          "product-name": "CounterLib",
+          "build-phase": { "build-phase": "frameworks", "platforms": [ "ios" ] },
+        }, {
+          "package": "Unused",
+          "product-name": "Desktop",
+          "build-phase": { "build-phase": "frameworks", "platforms": [ "macos" ] },
+        },
+      ],
+    },
+  ],
+  "build-settings": {
+    "GENERATE_INFOPLIST_FILE": "YES",
+    "IPHONEOS_DEPLOYMENT_TARGET": "27.0",
+    "PRODUCT_BUNDLE_IDENTIFIER": "org.example.client",
+  },
+}
