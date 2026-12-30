@@ -10,7 +10,7 @@ tiny-skia.workspace = true
 winresource.workspace = true
 
 [dependencies]
-xsigner = { path = "../xsigner" }
+xsigner.workspace = true
 gui.workspace = true
 xcoreml.workspace = true
 xlocale.workspace = true

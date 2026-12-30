@@ -1,7 +1,7 @@
 # iOS resource compilers on Windows
 
-Use [xactool](../crates/xactool/README.md) for asset catalogs and
-[xapp-ibtool](../crates/xibtool/README.md) for Interface Builder documents.
+Use [xactool](../../xactool/README.md) for asset catalogs and
+[xapp-ibtool](../../xibtool/README.md) for Interface Builder documents.
 The executables use Rust and run offline. The rest of the iOS build still
 needs the SDK and the build tools for the application language.
 
@@ -9,18 +9,18 @@ needs the SDK and the build tools for the application language.
 
 | Previous implementation | Current Rust implementation | Full Apple compatibility |
 | --- | --- | --- |
-| PNG, JPEG, HEIF, SVG, single-page PDF | Adds TIFF and rendering intent at set and image level. Selects PDF and SVG sources per scale. Explicit bitmaps take priority. See [vector storage and library integration](../crates/xactool/README.md#library-integration). | Partial. PNG and TIFF support ICC conversion, alignment and slicing. Locale and hardware keys are available. 184 device configurations select variants by memory class, scale, gamut and GPU. Other models use family filtering. |
+| PNG, JPEG, HEIF, SVG, single-page PDF | Adds TIFF and rendering intent at set and image level. Selects PDF and SVG sources per scale. Explicit bitmaps take priority. See [vector storage and library integration](../../xactool/README.md#library-integration). | Partial. PNG and TIFF support ICC conversion, alignment and slicing. Locale and hardware keys are available. 184 device configurations select variants by memory class, scale, gamut and GPU. Other models use family filtering. |
 | Chunked LZFSE | Linked BOM leaves and branches. Optional Deepmap2 lossless and indexed BGRA. | Partial. Opaque images can use a direct palette, one legacy Deepmap tile or reversible Deepmap2 prediction. Encoder choices can differ from Xcode. |
 | Single-row SpriteKit pages | Multiple shelves, edge extrusion and deterministic ordering by device, scale and name | Partial. APPL by default. Space optimization writes CoreUI sheets and links. Verify SpriteKit playback on iOS. |
 | Embedded packs and explicit output specifications | Adds initial-install and prefetch priorities, HTTP(S) URL prefixes and reproducible embedded pack dates | Partial. Test remote delivery and NSBundleResourceRequest on iOS. |
-| Swift AssetKit skips texture and AR sets with warnings | Read tags, filter devices and generate supported symbols in mixed catalogs. Reject selected unsupported sets by default. Use [Swift compatibility mode](../crates/xactool/README.md#swift-assetkit-compatibility) to skip them. | Partial. Metal 2D and cube textures with automatic or explicit formats, standalone mipmaps, AR reference images and version 1 tracking maps. Apple runtime checks remain open. |
+| Swift AssetKit skips texture and AR sets with warnings | Read tags, filter devices and generate supported symbols in mixed catalogs. Reject selected unsupported sets by default. Use [Swift compatibility mode](../../xactool/README.md#swift-assetkit-compatibility) to skip them. | Partial. Metal 2D and cube textures with automatic or explicit formats, standalone mipmaps, AR reference images and version 1 tracking maps. Apple runtime checks remain open. |
 | Icon Composer layers, glyphs and sticker packs | Adds localized sticker labels, hidden group metadata and Regular-M bitmap caches | Partial. Material defaults and rasterized effects can differ. Matching master paths can supply Regular-M. Space optimization groups glyph bitmaps by scale. The flattened icon uses approximate glass lighting, refraction and blur. |
 | Basic XIB controls and fixed launch or Flutter storyboards | Shared scene and XIB graphs. Navigation, tabs, splits, lists, forms, web views, transitions, actions, guides, traits, strings export and storyboard linking | Partial. See comparison below. No legacy NSKeyedArchiver writer, complete Apple CLI or device verification. |
 | Existing Xcode, xtool and .NET resource dispatch | Same compiler entry points. Tests inspect the localized storyboard and ODR priority in an IPA. The package check exercises the installed NIB compiler. | Partial. Full installer, CI runners, live GUI, .NET device builds and runtime behavior require separate checks. |
 
 ## Reference comparison
 
-The [compiler instructions](../crates/xibtool/README.md) describe directory
+The [compiler instructions](../../xibtool/README.md) describe directory
 compilation and linking. The linker accepted the 47 top-level storyboard
 packages in the reference set together. This check covers the named and
 initial controller references from Controllers to Pickers and Effects.

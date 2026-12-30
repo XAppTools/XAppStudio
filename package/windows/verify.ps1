@@ -50,11 +50,12 @@ $expected = @(
 )
 foreach ($crate in 'xibtool','xactool') {
     $expected += @('Cargo.toml','Cargo.lock','README.md','LICENSE' | ForEach-Object { "crates\$crate\$_" })
-    $expected += @(Get-ChildItem -LiteralPath "crates\$crate\src","crates\$crate\tests" -File -Recurse |
-        ForEach-Object { [IO.Path]::GetRelativePath($PWD.Path, $_.FullName) })
+    $source = (Resolve-Path -LiteralPath "../$crate").Path
+    $folders = @("$source\src","$source\tests")
+    if ($crate -eq 'xactool') { $folders += "$source\swift" }
+    $expected += @(Get-ChildItem -LiteralPath $folders -File -Recurse |
+        ForEach-Object { "crates\$crate\" + [IO.Path]::GetRelativePath($source, $_.FullName) })
 }
-$expected += @(Get-ChildItem -LiteralPath "crates\xactool\swift" -File -Recurse |
-    ForEach-Object { [IO.Path]::GetRelativePath($PWD.Path, $_.FullName) })
 foreach ($file in $expected) {
     if ((Get-FileHash -LiteralPath "$dir\$file").Hash -ne (Get-FileHash -LiteralPath "$payload\$file").Hash) {
         throw "Installed file differs from build output $file"

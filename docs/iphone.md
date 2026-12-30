@@ -101,7 +101,7 @@ Use an iPhone running iOS 27 or later. [Pair it over USB](#pair-your-iphone), th
 
 On every connection, **iPhone mirroring** checks for DisplayService, the installed DDI Cryptex version and mount status. If a check fails, read the message and review setup. Capture leaves the disk image unchanged.
 
-The Rust client in `crates/xusb` uses `idevice` for CoreDevice and `rust_h265` to decode HEVC video on the PC. Video and HID share the USB tunnel. The client exchanges frames and commands with the GUI in memory. It opens no HTTP or VNC server and never automatically saves images or typed text.
+The Rust client in `../xusb` uses `idevice` for CoreDevice and `rust_h265` to decode HEVC video on the PC. Video and HID share the USB tunnel. The client exchanges frames and commands with the GUI in memory. It opens no HTTP or VNC server and never automatically saves images or typed text.
 
 ### HID touch and buttons
 

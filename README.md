@@ -9,7 +9,7 @@ without a Mac, WSL, or Swift. Build requirements depend on the project.
 
 ## Build from source
 
-Clone the project with its seven components. See the [development guide](docs/development.md) for prerequisites and updates.
+On the local/siblings branch, open XAppStudio beside the seven component repositories. For a separate checkout of the published main branch, clone with its submodules. See the [development guide](docs/development.md) for prerequisites and updates.
 
 ```sh
 git clone --recurse-submodules https://github.com/XAppTools/XAppStudio.git
@@ -167,7 +167,7 @@ build commands, and tests for each platform. Read the
 <details>
 <summary>MIT license for the Omnisette provisioning code</summary>
 
-The following license applies to the sideload code in `crates/xsigner/toolchain/vendor/omnisette`.
+The following license applies to the sideload code in `../xsigner/toolchain/vendor/omnisette`.
 
 ```text
 MIT License

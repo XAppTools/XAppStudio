@@ -50,7 +50,7 @@ foreach ($pass in 'first','cached') {
     if (!(Test-Path -LiteralPath "$ibDir/LICENSE-Paron" -PathType Leaf)) { throw 'Missing Interface Builder attribution' }
     $compiler = if ($IsWindows) { "$ibDir/xapp-ibtool.exe" } else { "$ibDir/xapp-ibtool" }
     $panel = "$profileDir/$pass.nib"
-    & $compiler --compile $panel "$PSScriptRoot/../crates/xibtool/tests/fixtures/Panel.xib" --minimum-deployment-target 27.0 --module Demo
+    & $compiler --compile $panel "$PSScriptRoot/../../xibtool/tests/fixtures/Panel.xib" --minimum-deployment-target 27.0 --module Demo
     if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $panel).Hash -ne '58111baa416defde4ed8633f67b1e4d17ff9093c8e3fa7501f44e8dfb30db343') {
         throw "Invalid $pass NIB from the installed compiler"
     }

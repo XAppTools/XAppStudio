@@ -2,9 +2,9 @@
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
-    # The Windows installer contains the standalone crate with its own lockfile.
-    $buildProfile = if ($IsWindows -and (Test-Path -LiteralPath Cargo.toml)) { 'windows' } else { 'release' }
-    $bins = @(cargo build --locked --profile $buildProfile --manifest-path crates/xibtool/Cargo.toml --bin xapp-ibtool --message-format=json-render-diagnostics |
+    # Installed tools include a standalone source package. Development uses the sibling checkout.
+    $manifest = if (Test-Path -LiteralPath Cargo.toml) { "../xibtool/Cargo.toml" } else { "crates/xibtool/Cargo.toml" }
+    $bins = @(cargo build --locked --release --manifest-path $manifest --bin xapp-ibtool --message-format=json-render-diagnostics |
         ConvertFrom-Json | Where-Object { $_.executable -and $_.target.name -eq 'xapp-ibtool' })
     if ($LASTEXITCODE -or $bins.Count -ne 1) { throw 'Compilazione xapp-ibtool non riuscita. Verifica Rust stabile e Cargo.lock.' }
     $dest = [IO.Directory]::CreateDirectory("$PSScriptRoot/toolchain/ibtool").FullName

@@ -769,7 +769,7 @@ fn localized_navigation_archive_in_ipa() {
     fs::create_dir(&base).unwrap();
     fs::write(
         base.join("Navigation.storyboard"),
-        include_bytes!("../../xibtool/tests/fixtures/Navigation.storyboard"),
+        include_bytes!("../../../../xibtool/tests/fixtures/Navigation.storyboard"),
     )
     .unwrap();
     fs::write(
@@ -1529,7 +1529,7 @@ fn compiled_resource_directories_remain_intact_in_the_ipa() {
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("part"), name).unwrap();
     }
-    let model = include_bytes!("../../xcoreml/src/Activation.mlmodel");
+    let model = include_bytes!("../../../../xcoreml/src/Activation.mlmodel");
     fs::write(root.join("Widget/Activation.mlmodel"), model).unwrap();
     let source = root.join("Widget/Packaged.mlpackage");
     fs::create_dir_all(source.join("Data/com.apple.CoreML")).unwrap();

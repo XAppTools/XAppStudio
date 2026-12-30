@@ -75,12 +75,12 @@ Set-Content "$work/test.c" 'int main(void) { return 0; }' -Encoding ascii
 if ($LASTEXITCODE) { throw 'ARM64 Darwin unavailable' }
 & "$PSScriptRoot/../setup-assets.ps1"
 [void][IO.Directory]::CreateDirectory("$work/native/assetkit")
-Copy-Item -LiteralPath "toolchain/assetkit/xactool$ext",'LICENSE','crates/xactool/README.md' -Destination "$work/native/assetkit"
+Copy-Item -LiteralPath "toolchain/assetkit/xactool$ext",'LICENSE','../xactool/README.md' -Destination "$work/native/assetkit"
 Publish-ToolPack swift "$work/native" @("swift/$bin/clang$ext","swift/$bin/llvm-ar$ext","swift/$bin/swift$ext","swift/$bin/swiftc$ext","assetkit/xactool$ext")
 & "$PSScriptRoot/../setup-ibtool.ps1"
 # Package each compiler with a standalone manifest and lockfile.
 foreach ($crate in 'xactool','xibtool') {
-    cargo package --locked --offline --no-verify -p $crate --target-dir "$work/source-package"
+    cargo package --locked --offline --no-verify --manifest-path "../$crate/Cargo.toml" --target-dir "$work/source-package"
     if ($LASTEXITCODE) { throw "Cannot package $crate sources" }
     $archive = Get-ChildItem "$work/source-package/package/$crate-*.crate" -File
     if ($archive.Count -ne 1) { throw "Expected one $crate source package" }

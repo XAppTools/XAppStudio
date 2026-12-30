@@ -6,10 +6,9 @@ To create an IPA from an iOS project, see the [project guide](projects.md). This
 
 ## Component repositories
 
-Clone with `git clone --recurse-submodules https://github.com/XAppTools/XAppStudio.git`.
-For an existing checkout, run `git pull --ff-only` and `git submodule update --init --recursive`.
-Run `cargo fetch --locked` before offline builds. XAppStudio uses the root Cargo.lock.
-Each independent repository uses its own lockfile when cloned separately.
+On `local/siblings`, keep all eight repositories side by side. Run application commands from XAppStudio. Git sparse checkout leaves only `gui` and `studio` under `crates/`. Leave submodules uninitialized. This local branch is specific to the sibling layout.
+
+Cargo reads the five libraries directly from their checkouts, including uncommitted changes. After changing a compiler, run its setup script below. Each standalone project uses its own lockfile. Prepare each cache with `cargo fetch --locked` in that repository.
 
 | Repository | Responsibility |
 | --- | --- |
@@ -21,11 +20,7 @@ Each independent repository uses its own lockfile when cloned separately.
 | [xstore](https://github.com/XAppTools/xstore) | Account storage |
 | [xusb](https://github.com/XAppTools/xusb) | USB device operations |
 
-The workspace uses the checked-out copies under `crates/`. Cargo patches the standalone
-Git dependencies on xlocale and xstore to use these same revisions.
-Edit a component on a branch in its own repository. Merge its tests and code into main.
-For a change that needs an application update, commit the component first. Then stage
-its new revision in XAppStudio with the related application changes and Cargo.lock.
+On the published main branch, XAppStudio uses Git submodules instead. Clone that branch with --recurse-submodules.
 
 The **Sync components** workflow checks main in all seven repositories every six hours.
 You can also run it from Actions on main. It resolves the lockfile and tests the exact
@@ -47,7 +42,7 @@ For an Xcode feature, check whether both project formats need the same behavior.
 
 Install stable Rust and the dependencies listed in [CI](../.github/workflows/ci.yml), then run `make linux PROFILE=release`. Add `APPIMAGE=1` to create the AppImage too. This downloads linuxdeploy.
 
-Linux CI uses Ubuntu 24.04 for x86_64 and aarch64. After `cargo fetch --locked`, run `cargo test --locked --offline -p xapp-signer -p xsigner -p xcoreml -p xstore -p xusb --lib --bins`. For the .NET CLI, run `cargo test --locked --offline -p xapp-signer --test build_cli`. CI also checks planning, building and signing an app and extension with local data. After building, run `pwsh -File ./package/linux/renewals.tests.ps1` to simulate timers and `xvfb-run -a bash package/linux/verify.sh dist/XApp-Signer-linux-x86_64.AppImage` to check the package and verify that the window opens. Adjust the filename for aarch64.
+Linux CI uses Ubuntu 24.04 for x86_64 and aarch64. After `cargo fetch --locked`, run `cargo test --locked --offline -p xapp-signer --lib --bins`. For the .NET CLI, run `cargo test --locked --offline -p xapp-signer --test build_cli`. CI also checks planning, building and signing an app and extension with local data. After building, run `pwsh -File ./package/linux/renewals.tests.ps1` to simulate timers and `xvfb-run -a bash package/linux/verify.sh dist/XApp-Signer-linux-x86_64.AppImage` to check the package and verify that the window opens. Adjust the filename for aarch64.
 
 ## Windows
 
@@ -57,14 +52,14 @@ To build the portable version, close any running copies and run `.\build.ps1` in
 
 ## Interface Builder
 
-To build the asset catalog and Interface Builder compilers, use stable Rust and PowerShell 7.2 or later. Run the scripts from the repository root. Keep `toolchain` next to `dist` so the GUI and CLI can find both executables. Local Rust dependencies are in `crates/xsigner/toolchain/vendor/`. The first build needs network access for dependencies in `Cargo.lock`.
+To build the asset catalog and Interface Builder compilers, use stable Rust and PowerShell 7.2 or later. Run the scripts from the repository root. Keep `toolchain` next to `dist` so the GUI and CLI can find both executables. Local Rust dependencies are in `../xsigner/toolchain/vendor/`. The first build needs network access for dependencies in `Cargo.lock`.
 
 | Compiler | Build and install | Destination | Offline test |
 | --- | --- | --- | --- |
-| [xactool](../crates/xactool/README.md) | `pwsh -File ./setup-assets.ps1` | `toolchain/assetkit` | `cargo test --locked --offline --profile windows -p xactool` |
-| [xibtool](../crates/xibtool/README.md) | `pwsh -File ./setup-ibtool.ps1` | `toolchain/ibtool` | `cargo test --locked --offline --profile windows -p xibtool` |
+| [xactool](../../xactool/README.md) | `pwsh -File ./setup-assets.ps1` | `toolchain/assetkit` | `cargo test --locked --offline --manifest-path ../xactool/Cargo.toml` |
+| [xibtool](../../xibtool/README.md) | `pwsh -File ./setup-ibtool.ps1` | `toolchain/ibtool` | `cargo test --locked --offline --manifest-path ../xibtool/Cargo.toml` |
 
-On Linux, omit `--profile windows` from both test commands. The xibtool tests use only local files. Run both setup scripts before offline iOS tests and after compiler changes. The navigation test reads the storyboard index and the linked NIBs from an IPA.
+The xibtool tests use only local files. Run both setup scripts before offline iOS tests and after compiler changes. The navigation test reads the storyboard index and the linked NIBs from an IPA.
 
 ## Integration tests
 
@@ -81,7 +76,8 @@ To free up space after builds, choose the appropriate command.
 
 ```powershell
 .\build.ps1
-cargo test --locked --offline --profile windows -p xapp-signer -p xsigner -p xcoreml -p xstore -p xusb
+cargo test --locked --offline --profile windows -p xapp-signer
+# On published main only
 cargo test --locked --offline --profile windows -p omnisette --no-default-features --features remote-anisette-v3 --lib offline_state
 cargo test --locked --offline --profile windows -p gui --lib
 ```
@@ -90,7 +86,7 @@ cargo test --locked --offline --profile windows -p gui --lib
 
 GitHub Actions uses Inno Setup to create an installer for each Windows architecture. It checks installed files, shortcuts, registry entries, reinstallation and removal of USB renewals. The architecture in the filename identifies the bundled binaries.
 
-Select the branch under **Actions → CI → Run workflow**. Download Windows and Linux artifacts from the run page. Pushes and pull requests also trigger CI. For both Windows architectures, CI runs unit tests and checks offline Anisette, packages, installation and uninstallation. On x64 it also checks the .NET CLI and iOS plan. Run the full iOS suite locally with the prerequisites above.
+Select main under **Actions → CI → Run workflow**. Download Windows and Linux artifacts from the run page. Pushes and pull requests also trigger CI. For both Windows architectures, CI runs unit tests and checks offline Anisette, packages, installation and uninstallation. On x64 it also checks the .NET CLI and iOS plan. Run the full iOS suite locally with the prerequisites above.
 
 Pushing a `vYY.MM.DD` tag with a valid date, such as `v26.12.29`, triggers **Release**. CI uses the tag date as the GUI, CLI and installer version. Local builds use the Cargo version. After tests and hash verification, the workflow automatically publishes the stable release with Windows packages, AppImages, Linux binaries, `XApp-Tools-*` archives and a shared `SHA256SUMS` file. Manual runs execute CI without publishing.
 
