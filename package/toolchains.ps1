@@ -34,11 +34,13 @@ if ($IsWindows) {
     $url = "https://download.swift.org/swift-6.4.4-release/$platform/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-$platform.exe"
     Invoke-WebRequest $url -OutFile "$work/swift.exe"
     if ((Get-FileHash "$work/swift.exe").Hash -ne $hash) { throw 'Invalid Swift installer' }
-    $proc = Start-Process "$work/swift.exe" -ArgumentList '/quiet /norestart' -PassThru -Wait -WindowStyle Hidden
+    # The installer defaults to Asserts. The portable tool pack uses NoAsserts.
+    $options = '/quiet /norestart OptionsInstallAssertsToolchain=0 OptionsInstallNoAssertsToolchain=1'
+    $proc = Start-Process "$work/swift.exe" -ArgumentList $options -PassThru -Wait -WindowStyle Hidden
     if ($proc.ExitCode -notin 0,3010) { throw "Swift setup failed: $($proc.ExitCode)" }
     $installed = @("$env:LOCALAPPDATA/Programs/Swift","$env:ProgramFiles/Swift") |
         Where-Object { Test-Path "$_/Toolchains/6.4.4+NoAsserts/usr/bin/swift.exe" } | Select-Object -First 1
-    if (!$installed) { throw 'Swift 6.4.4 missing' }
+    if (!$installed) { throw 'Swift 6.4.4+NoAsserts missing after setup' }
     $base = "$swift/LocalApp/Programs/Swift"
     New-Item -ItemType Directory -Path $base | Out-Null
     foreach ($part in 'Toolchains/6.4.4+NoAsserts','Platforms/6.4.4','Resources') {
@@ -52,6 +54,10 @@ if ($IsWindows) {
     } | Select-Object -First 1
     if (!$runtime) { throw 'Swift runtime missing' }
     Copy-Item "$runtime/*.dll" $swift
+    $version = & "$swift/$bin/swift.exe" --version
+    if ($LASTEXITCODE -or !($version -match '^Swift version 6\.4\.4\b')) {
+        throw "Expected Swift 6.4.4 in the Windows tool pack. Got: $version"
+    }
     $env:SDKROOT = "$base/Platforms/6.4.4/Windows.platform/Developer/SDKs/Windows.sdk"
 } else {
     $bin = 'usr/bin'

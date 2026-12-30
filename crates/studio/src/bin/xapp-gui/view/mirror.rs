@@ -203,6 +203,7 @@ impl App {
                 key(symbol("\u{E74F}", tr!("Mute")), tr!("Muto"), "mute"),
                 key(symbol("\u{E720}", "Siri"), "Siri", "siri")
             ]
+            .align_x(Center)
             .spacing(5);
             body = body.push(
                 row![controls, display]
