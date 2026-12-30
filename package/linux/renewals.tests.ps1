@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
 $previous = $env:XDG_CONFIG_HOME
 $original = $env:LOCALAPPDATA
-$install = (Resolve-Path "$PSScriptRoot/../../install.ps1").Path
+$installerPath = (Resolve-Path "$PSScriptRoot/../../install.ps1").Path
 $calls = [Collections.Generic.List[string]]::new()
 function systemctl {
     $global:LASTEXITCODE = 0
@@ -20,7 +20,7 @@ try {
     $env:XDG_CONFIG_HOME = $root
     $env:LOCALAPPDATA = $root
     [void][IO.Directory]::CreateDirectory($root)
-    $null = . $install -ListSchedules
+    $null = . $installerPath -ListSchedules
     . "$PSScriptRoot/renewals.ps1"
     $units = Join-Path $root 'systemd/user'
     $launcher = @('/opt/Sign App/XApp.AppImage', '--xapp-install')
@@ -72,12 +72,12 @@ try {
     if ($IsLinux) {
         $ipa = Join-Path $root 'Test [è] & app.ipa'
         [IO.File]::WriteAllText($ipa, '')
-        & $install -Schedule -Ipa $ipa -Udid 1111 -AtLogon
-        $list = @(& $install -ListSchedules | ConvertFrom-Json)
+        & $installerPath -Schedule -Ipa $ipa -Udid 1111 -AtLogon
+        $list = @(& $installerPath -ListSchedules | ConvertFrom-Json)
         if ($list.Count -ne 1 -or $list[0].ipa -cne $ipa) { throw 'Cannot list from install.ps1' }
-        & $install -RemoveSchedule $list[0].name
-        if ((& $install -ListSchedules) -ne '[]') { throw 'Cannot remove from install.ps1' }
+        & $installerPath -RemoveSchedule $list[0].name
     }
+    if ((& $installerPath -ListSchedules) -ne '[]') { throw 'Expected an empty schedule list' }
     'Linux renewal checks passed'
 } finally {
     $env:XDG_CONFIG_HOME = $previous
