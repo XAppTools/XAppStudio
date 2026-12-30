@@ -9,11 +9,12 @@ without a Mac, WSL, or Swift. Build requirements depend on the project.
 
 ## Build from source
 
-On the local/siblings branch, open XAppStudio beside the seven component repositories. For a separate checkout of the published main branch, clone with its submodules. See the [development guide](docs/development.md) for prerequisites and updates.
+Clone into a parent folder where you can create the seven sibling repositories. Use PowerShell 7.2 or later. See the [development guide](docs/development.md) for prerequisites and updates.
 
 ```sh
-git clone --recurse-submodules https://github.com/XAppTools/XAppStudio.git
+git clone https://github.com/XAppTools/XAppStudio.git
 cd XAppStudio
+pwsh -File ./components.ps1
 cargo fetch --locked
 cargo build --locked --offline --profile windows --bins
 ```

@@ -19,6 +19,10 @@ env:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: XAppStudio
+
 jobs:
   apple-catalogs:
     runs-on: macos-latest
@@ -26,18 +30,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          submodules: true
+          path: XAppStudio
       - name: Check out candidate components
         if: inputs.component_patch != ''
         shell: bash
         env:
           COMPONENT_PATCH: ${{ inputs.component_patch }}
-        run: bash .github/checkout-components.sh
+        run: echo "$COMPONENT_PATCH" | base64 -d | gzip -d | git apply --include=components.lock --include=Cargo.lock
+      - name: Fetch pinned siblings
+        shell: pwsh
+        run: ./components.ps1 -Locked
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo fetch --locked
-      - run: cargo test --locked --offline -p xactool --test apple --test reference
-      - run: cargo rustc --locked --offline -p xactool --lib --features swift --crate-type cdylib
-      - run: swift test --package-path crates/xactool/swift -Xlinker -L -Xlinker "$PWD/target/debug" -Xlinker -rpath -Xlinker "$PWD/target/debug"
+      - run: cargo fetch --locked --manifest-path ../xactool/Cargo.toml
+      - run: cargo test --locked --offline --manifest-path ../xactool/Cargo.toml --test apple --test reference
+      - run: cargo rustc --locked --offline --manifest-path ../xactool/Cargo.toml --lib --features swift --crate-type cdylib
+      - run: swift test --package-path ../xactool/swift -Xlinker -L -Xlinker "$PWD/../xactool/target/debug" -Xlinker -rpath -Xlinker "$PWD/../xactool/target/debug"
 
   windows:
     strategy:
@@ -57,17 +64,21 @@ jobs:
     defaults:
       run:
         shell: pwsh
+        working-directory: XAppStudio
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          submodules: true
+          path: XAppStudio
       - name: Check out candidate components
         if: inputs.component_patch != ''
         shell: bash
         env:
           COMPONENT_PATCH: ${{ inputs.component_patch }}
-        run: bash .github/checkout-components.sh
+        run: echo "$COMPONENT_PATCH" | base64 -d | gzip -d | git apply --include=components.lock --include=Cargo.lock
+      - name: Fetch pinned siblings
+        shell: pwsh
+        run: ./components.ps1 -Locked
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -76,6 +87,9 @@ jobs:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/xapp-dotnet
         with:
           dotnet-version: '11.0.x'
+      - name: Test component checkout and update behavior
+        if: matrix.arch == 'x64'
+        run: ./.github/components.tests.ps1
       - name: Prepare Inno Setup 6.4.3
         run: |
           $setup = "$env:RUNNER_TEMP\inno.exe"
@@ -92,13 +106,14 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
       - run: cargo fetch --locked
-      - run: cargo test --locked --offline --profile windows --target ${{ matrix.target }} -p xapp-signer -p xsigner -p xcoreml -p xstore -p xusb --lib --bins
+      - run: cargo test --locked --offline --profile windows --target ${{ matrix.target }} -p xapp-signer --lib --bins
       - if: matrix.arch == 'x64'
         run: cargo test --locked --offline --profile windows --target ${{ matrix.target }} -p xapp-signer --test build_cli --test localization
       - if: matrix.arch == 'x64'
         run: cargo test --locked --offline --profile windows --target ${{ matrix.target }} -p xapp-signer --test ios missing_health_description_and_script_are_explicit_blockers
-      - run: cargo test --locked --offline --profile windows --target ${{ matrix.target }} -p omnisette --no-default-features --features remote-anisette-v3 --lib offline_state
-      - run: cargo test --locked --offline --profile windows -p xibtool -p xactool
+      - name: Test component manifests and provisioning
+        shell: pwsh
+        run: ./.github/test-components.ps1
       - name: Prepare verified tool downloads for the installer
         shell: pwsh
         env:
@@ -120,7 +135,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Compilazione XAppStudio non riuscita.' }
           $bins = @($messages | Where-Object { $_.executable -and $_.target.name -in 'xapp-signer','xapp-gui' })
           if ($bins.Count -ne 2) { throw 'Eseguibili XApp mancanti.' }
-          [void][IO.Directory]::CreateDirectory("$env:GITHUB_WORKSPACE\dist")
+          [void][IO.Directory]::CreateDirectory("$PWD\dist")
           $runtime = @($bins.executable) + $crt.FullName
           $docs = @('README.md','LICENSE','crates\xsigner\toolchain\vendor\omnisette\LICENSE','package\windows\LICENSE.ChineseSimplified')
           $metadata = cargo metadata --locked --offline --no-deps --format-version 1 | ConvertFrom-Json
@@ -136,7 +151,8 @@ jobs:
           foreach ($file in $files) {
               $dest = Join-Path $payload $file
               [void][IO.Directory]::CreateDirectory((Split-Path $dest))
-              Copy-Item -LiteralPath $file -Destination $dest
+              $source = if ($file.StartsWith('crates\xsigner\')) { "..\$($file.Substring(7))" } else { $file }
+              Copy-Item -LiteralPath $source -Destination $dest
           }
           foreach ($crate in 'xibtool','xactool') {
               $source = "$env:RUNNER_TEMP\xapp-tools\$crate"
@@ -168,14 +184,14 @@ jobs:
           name: XApp-Signer-windows-${{ matrix.arch }}
           if-no-files-found: error
           path: |
-            dist/XApp-Signer-windows-${{ matrix.arch }}-setup.exe
-            dist/SHA256SUMS-windows-${{ matrix.arch }}
+            XAppStudio/dist/XApp-Signer-windows-${{ matrix.arch }}-setup.exe
+            XAppStudio/dist/SHA256SUMS-windows-${{ matrix.arch }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: XApp-Signer-tools-windows-${{ matrix.arch }}
           compression-level: 0
           if-no-files-found: error
-          path: dist/XApp-Tools-windows-${{ matrix.arch }}-*.tar.gz
+          path: XAppStudio/dist/XApp-Tools-windows-${{ matrix.arch }}-*.tar.gz
 
   linux:
     strategy:
@@ -190,13 +206,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          submodules: true
+          path: XAppStudio
       - name: Check out candidate components
         if: inputs.component_patch != ''
         shell: bash
         env:
           COMPONENT_PATCH: ${{ inputs.component_patch }}
-        run: bash .github/checkout-components.sh
+        run: echo "$COMPONENT_PATCH" | base64 -d | gzip -d | git apply --include=components.lock --include=Cargo.lock
+      - name: Fetch pinned siblings
+        shell: pwsh
+        run: ./components.ps1 -Locked
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-dotnet@v5
         env:
@@ -207,8 +226,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libssl-dev liblzma-dev libwayland-dev nasm clang llvm fonts-dejavu-core xvfb xauth xdotool
       - run: cargo fetch --locked
-      - run: cargo test --locked --offline -p xapp-signer -p xsigner -p xcoreml -p xstore -p xusb --lib --bins
-      - run: cargo test --locked --offline -p omnisette --no-default-features --features remote-anisette-v3 --lib offline_state
+      - run: cargo test --locked --offline -p xapp-signer --lib --bins
       - run: cargo test --locked --offline -p xapp-signer --test build_cli --test localization
       - name: Plan, compile and sign local iOS fixtures
         run: |
@@ -218,7 +236,9 @@ jobs:
             apple_json5_and_openstep_plan_and_build_the_same_products \
             advanced_options_modify_only_the_exported_app \
             export_original_and_sign_local_app_and_widget
-      - run: cargo test --locked --offline -p xibtool -p xactool
+      - name: Test component manifests and provisioning
+        shell: pwsh
+        run: ./.github/test-components.ps1
       - name: Prepare verified tool downloads for the installer
         shell: pwsh
         env:
@@ -246,11 +266,11 @@ jobs:
           name: XApp-Signer-linux-${{ matrix.arch }}
           if-no-files-found: error
           path: |
-            dist/*
-            !dist/XApp-Tools-*.tar.gz
+            XAppStudio/dist/*
+            !XAppStudio/dist/XApp-Tools-*.tar.gz
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: XApp-Signer-tools-linux-${{ matrix.arch }}
           compression-level: 0
           if-no-files-found: error
-          path: dist/XApp-Tools-linux-${{ matrix.arch }}-*.tar.gz
+          path: XAppStudio/dist/XApp-Tools-linux-${{ matrix.arch }}-*.tar.gz

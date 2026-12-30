@@ -20,18 +20,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          submodules: true
+          path: XAppStudio
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve component main branches
+        working-directory: XAppStudio
+        shell: pwsh
+        run: ./components.ps1 -Latest
       - id: resolve
+        working-directory: XAppStudio
         shell: bash
         run: |
           set -euo pipefail
-          git submodule update --remote --checkout --jobs 7
-          if git diff --quiet -- crates; then exit 0; fi
+          if git diff --quiet -- components.lock; then exit 0; fi
           cargo metadata --format-version 1 > /dev/null
-          git add -u -- Cargo.lock crates
-          git diff --cached --submodule=short --binary | gzip -c | base64 -w0 > "$RUNNER_TEMP/patch"
+          git add -u -- Cargo.lock components.lock
+          git diff --cached --binary -- Cargo.lock components.lock | gzip -c | base64 -w0 > "$RUNNER_TEMP/patch"
           echo "patch=$(cat "$RUNNER_TEMP/patch")" >> "$GITHUB_OUTPUT"
 
   verify:
@@ -56,7 +60,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "$COMPONENT_PATCH" | base64 -d | gzip -d | git apply --cached
+          echo "$COMPONENT_PATCH" | base64 -d | gzip -d | git apply --cached --include=components.lock --include=Cargo.lock
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Update tested XAppTools components"

@@ -6,7 +6,9 @@ To create an IPA from an iOS project, see the [project guide](projects.md). This
 
 ## Component repositories
 
-On `local/siblings`, keep all eight repositories side by side. Run application commands from XAppStudio. Git sparse checkout leaves only `gui` and `studio` under `crates/`. Leave submodules uninitialized. This local branch is specific to the sibling layout.
+Keep all eight repositories side by side. From XAppStudio, run `pwsh -File ./components.ps1`. The script clones missing components at the commits listed in `components.lock`. It leaves existing checkouts untouched and reports differences. New checkouts start at a detached commit. Create a branch before editing one, or switch to its main branch.
+
+Use `pwsh -File ./components.ps1 -Locked` to require clean checkouts at the recorded revisions. For an exact build, use a fresh parent folder. CI uses the same layout and command. Run application commands from XAppStudio.
 
 Cargo reads the five libraries directly from their checkouts, including uncommitted changes. After changing a compiler, run its setup script below. Each standalone project uses its own lockfile. Prepare each cache with `cargo fetch --locked` in that repository.
 
@@ -20,7 +22,7 @@ Cargo reads the five libraries directly from their checkouts, including uncommit
 | [xstore](https://github.com/XAppTools/xstore) | Account storage |
 | [xusb](https://github.com/XAppTools/xusb) | USB device operations |
 
-On the published main branch, XAppStudio uses Git submodules instead. Clone that branch with --recurse-submodules.
+To coordinate a change, publish the component commit first. Record its full commit ID in `components.lock`, update Cargo.lock if required and include the application changes in the same review. Never copy a sibling source tree into XAppStudio.
 
 The **Sync components** workflow checks main in all seven repositories every six hours.
 You can also run it from Actions on main. It resolves the lockfile and tests the exact
@@ -77,8 +79,7 @@ To free up space after builds, choose the appropriate command.
 ```powershell
 .\build.ps1
 cargo test --locked --offline --profile windows -p xapp-signer
-# On published main only
-cargo test --locked --offline --profile windows -p omnisette --no-default-features --features remote-anisette-v3 --lib offline_state
+cargo test --locked --offline --manifest-path ../xsigner/Cargo.toml --lib
 cargo test --locked --offline --profile windows -p gui --lib
 ```
 

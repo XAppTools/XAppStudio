@@ -19,16 +19,16 @@ XAppStudio supports Windows x64 and Linux hosts. Keep devices compatible with st
 
 ## Contributing to XAppStudio
 
-The project is seperated in multiple modules, all serve single or multiple uses depending on their importance.
+Run `pwsh -File ./components.ps1` from XAppStudio to prepare the sibling repositories. Edit each component in its own repository.
 
 | Module | Description |
 | --- | --- |
 | `crates/gui` | Selection fields and scrolling menus. Cargo resolves Iced and its renderer from crates.io. |
 | `crates/studio` | XAppStudio CLI, GUI and project builds. |
-| `crates/xsigner` | Apple authentication, signing, provisioning and packages. |
-| `crates/xstore` | Stores accounts and protects local secrets. |
-| `crates/xusb` | Handles device images and USB screen mirroring. |
-| `crates/xsigner/toolchain/vendor/decompress` | Handles archive extraction with a modified version of `decompress`. |
+| `../xsigner` | Apple authentication, signing, provisioning and packages. |
+| `../xstore` | Stores accounts and protects local secrets. |
+| `../xusb` | Handles device images and USB screen mirroring. |
+| `../xsigner/toolchain/vendor/decompress` | Handles archive extraction with a modified version of `decompress`. |
 
 ### Building
 
