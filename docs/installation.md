@@ -16,7 +16,7 @@ XAppStudio stores user data in `%LOCALAPPDATA%\XAppSigner`. The package includes
 
 ## Linux
 
-The x86_64 and aarch64 AppImages include the GUI, CLI and renewal scripts. For the standalone CLI, use `xapp-signer-linux-x86_64` or `xapp-signer-linux-aarch64`. Install and start `usbmuxd` for USB access.
+The x86_64 and aarch64 AppImages include the GUI, CLI and renewal scripts. For the standalone CLI, use `xapp-signer-linux-x86_64` or `xapp-signer-linux-aarch64`. The GUI on X11 requires `libxkbcommon-x11.so.0`. On Ubuntu, run `sudo apt install libxkbcommon-x11-0`. Install and start `usbmuxd` for USB access.
 
 Run these commands from the download directory. On ARM64, replace `x86_64` with `aarch64`.
 

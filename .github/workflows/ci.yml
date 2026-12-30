@@ -224,7 +224,7 @@ jobs:
           dotnet-version: '11.0.x'
       - run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libssl-dev liblzma-dev libwayland-dev nasm clang llvm fonts-dejavu-core xvfb xauth xdotool
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-0 libssl-dev liblzma-dev libwayland-dev nasm clang llvm fonts-dejavu-core xvfb xauth xdotool
       - run: cargo fetch --locked
       - run: cargo test --locked --offline -p xapp-signer --lib --bins
       - run: cargo test --locked --offline -p xapp-signer --test build_cli --test localization
