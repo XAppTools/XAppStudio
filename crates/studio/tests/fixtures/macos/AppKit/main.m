@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "CFamily.h"
 
 @interface FixtureDelegate : NSObject <NSApplicationDelegate>
 @property(nonatomic, strong) NSWindow *window;
@@ -17,7 +18,7 @@
     [self.window center];
     [self.window makeKeyAndOrderFront:nil];
     if (getenv("XAPP_FIXTURE_PROBE")) {
-        if (!self.window.visible) exit(1);
+        if (!self.window.visible || !fixture_cpp_check() || !fixture_objcxx_check()) exit(1);
         puts("XAPP_FIXTURE AppKit OK");
         dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
     }
