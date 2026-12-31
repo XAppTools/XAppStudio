@@ -1916,6 +1916,17 @@ fn xcode_build_plugin_is_scoped_to_its_swift_consumer_without_running_the_manife
     })
     .unwrap();
     assert!(summary.contains("Plugin SwiftPM  /  codegen  ·  Labels"));
+    assert!(summary.contains("SDK iPhoneOS"));
+    spec["build-settings"]["MACOSX_DEPLOYMENT_TARGET"] = json!("13.0");
+    fs::write(&file, spec.to_string()).unwrap();
+    let desktop = xcode::summary(&BuildArgs {
+        project: file.clone(),
+        triple: Some("arm64-apple-macosx13.0".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(desktop.contains("SDK MacOSX"));
+    assert!(!desktop.contains("SDK iPhoneOS"));
     spec["targets"][0]["id"] = json!("CLIENT_ID");
     spec["files"]
         .as_array_mut()
@@ -2241,6 +2252,53 @@ fn macos_project_triples_publish_desktop_layout() {
     xapp_signer::verify_macos_app(&signed).unwrap();
     fs::write(signed.join("Contents/Resources/labels.txt"), "modified").unwrap();
     assert!(xapp_signer::verify_macos_app(&signed).is_err());
+
+    let team_group = "TESTTEAM01.com.example.progress";
+    plist::to_file_xml(
+        root.join("App Code/App.entitlements"),
+        &json!({"com.apple.security.app-sandbox":true,"com.apple.security.application-groups":[team_group]}),
+    )
+    .unwrap();
+    let plan = build(
+        &project,
+        &["--plan", "--triple", "arm64-apple-macosx13.0"],
+        true,
+    );
+    assert_eq!(
+        plan["project"]["app"]["entitlements"]["com.apple.security.application-groups"],
+        json!([team_group])
+    );
+    let summary = xcode::summary(&BuildArgs {
+        project: project.clone(),
+        triple: Some("arm64-apple-macosx13.0".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(
+        summary.contains("App Groups × 1") && summary.contains("com.apple.security.app-sandbox")
+    );
+    let rejected = root.join("UnauthorizedTeamGroup.app");
+    let result = build(
+        &project,
+        &[
+            "--triple",
+            "arm64-apple-macosx13.0",
+            "--sdk",
+            root.to_str().unwrap(),
+            "--mac-signing",
+            "ad-hoc",
+            "--output",
+            rejected.to_str().unwrap(),
+        ],
+        false,
+    );
+    assert!(
+        result["error"]
+            .as_str()
+            .unwrap()
+            .contains("must use the signing Apple team's identifier")
+    );
+    assert!(!rejected.exists());
 }
 
 #[test]

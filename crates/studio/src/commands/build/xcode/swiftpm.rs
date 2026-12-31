@@ -321,6 +321,12 @@ let package = Package(
 pub(super) fn build(plan: &Plan, app: &Path, args: &BuildArgs) -> Result<()> {
     let sdk = compiler::device_sdk(plan, args)?;
     let installed = env::var_os("XAPP_SWIFT_SDK");
+    if plan.app.destination.mac() {
+        ensure!(
+            sdk.is_some(),
+            "Select an authorized MacOSX.sdk with --sdk or SDKROOT."
+        );
+    }
     ensure!(
         sdk.is_some() || installed.is_some(),
         crate::tr!(

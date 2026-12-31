@@ -34,6 +34,7 @@ pub(super) fn device_sdk(plan: &Plan, args: &BuildArgs) -> Result<Option<DeviceS
             if target.destination.mac() {
                 sdk.validate_minimum(target.destination, &target.minimum)
                     .with_context(|| format!("{} / {}", target.name, target.destination.arch()))?;
+                continue;
             }
             ensure!(
                 version(&target.minimum)? <= supported,
@@ -53,6 +54,12 @@ pub(super) fn build(plan: &Plan, app: &Path, args: &BuildArgs) -> Result<()> {
     let sdk = device_sdk(plan, args)?;
     for target in plan.targets() {
         if sdk.is_none() && target.needs_sdk() {
+            if target.destination.mac() {
+                bail!(
+                    "{} requires MacOSX.sdk. Select an authorized macOS SDK with --sdk or SDKROOT.",
+                    target.name
+                );
+            }
             bail!(crate::tr!(
                 "{} richiede iPhoneOS.sdk. Specifica --sdk o SDKROOT. Swift richiede anche swiftc con supporto iOS.",
                 target.name

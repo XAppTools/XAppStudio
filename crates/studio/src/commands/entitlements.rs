@@ -80,6 +80,13 @@ pub struct Rights {
 
 impl Rights {
     pub(crate) fn read(d: &Dictionary) -> Result<Self> {
+        Self::read_for_platform(d, false)
+    }
+
+    /// Collect declared capabilities during project planning. macOS also
+    /// accepts team-qualified app group identifiers. Authorization against the
+    /// signing certificate or provisioning profile belongs to the macOS signer.
+    pub(crate) fn read_for_platform(d: &Dictionary, macos: bool) -> Result<Self> {
         let flag = |name: &str| -> Result<bool> {
             d.get(name)
                 .map(|v| {
@@ -98,10 +105,14 @@ impl Rights {
                 let name = group
                     .as_string()
                     .context(crate::tr!("Invalid group identifier"))?;
-                ensure!(
-                    name.starts_with("group.") && name.len() > 6,
-                    crate::tr!("Invalid App Group {name}",)
-                );
+                let valid = if macos {
+                    name.split_once('.').is_some_and(|(prefix, suffix)| {
+                        !prefix.is_empty() && !suffix.is_empty() && !name.contains('*')
+                    })
+                } else {
+                    name.starts_with("group.") && name.len() > 6
+                };
+                ensure!(valid, crate::tr!("Invalid App Group {name}",));
                 groups.insert(name.to_owned());
             }
         }
@@ -109,7 +120,12 @@ impl Rights {
             .iter()
             .filter(|(key, value)| {
                 let key = key.as_str();
-                (key.starts_with("com.apple.developer.") || key == "aps-environment")
+                (key.starts_with("com.apple.developer.")
+                    || key == "aps-environment"
+                    || (macos
+                        && (key.starts_with("com.apple.security.")
+                            || key == "keychain-access-groups")))
+                    && key != GROUPS
                     && !matches!(key, TEAM | HEALTH | MULTICAST)
                     && value.as_boolean() != Some(false)
                     && !value.as_array().is_some_and(|a| a.is_empty())
@@ -398,6 +414,27 @@ mod tests {
         changed.groups.remove("group.test.two");
         changed.groups.insert("group.test.two.TEAM".into());
         assert!(grouped.require(&changed, false).is_err());
+    }
+
+    #[test]
+    fn desktop_rights_accept_team_groups_and_keep_ios_validation() {
+        let mut d = Dictionary::new();
+        d.insert(
+            GROUPS.into(),
+            Value::Array(vec!["TESTTEAM01.com.example.shared".into()]),
+        );
+        d.insert("com.apple.security.app-sandbox".into(), true.into());
+        assert!(Rights::read(&d).is_err());
+        let desktop = Rights::read_for_platform(&d, true).unwrap();
+        assert!(desktop.groups.contains("TESTTEAM01.com.example.shared"));
+        assert!(
+            desktop
+                .additional
+                .contains_key("com.apple.security.app-sandbox")
+        );
+        assert!(!desktop.additional.contains_key(GROUPS));
+        d.insert(GROUPS.into(), Value::Array(vec!["TESTTEAM01.*".into()]));
+        assert!(Rights::read_for_platform(&d, true).is_err());
     }
 
     #[test]

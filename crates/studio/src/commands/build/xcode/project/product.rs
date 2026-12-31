@@ -152,7 +152,10 @@ pub(in crate::commands::build::xcode) fn make_target(
             crate::tr!("Specifica INFOPLIST_FILE o GENERATE_INFOPLIST_FILE per {name}",)
         );
         let entitlements = load("CODE_SIGN_ENTITLEMENTS")?;
-        let rights = crate::commands::entitlements::Rights::read(&entitlements)?;
+        let rights = crate::commands::entitlements::Rights::read_for_platform(
+            &entitlements,
+            destination.mac(),
+        )?;
         if !rights.health
             && (rights
                 .additional

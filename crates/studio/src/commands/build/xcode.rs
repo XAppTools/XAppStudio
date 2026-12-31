@@ -495,7 +495,10 @@ pub fn summary(args: &BuildArgs) -> Result<String> {
     let plan = open(args)?;
     let mut lines = Vec::new();
     for target in plan.targets() {
-        let rights = crate::commands::entitlements::Rights::read(&target.entitlements)?;
+        let rights = crate::commands::entitlements::Rights::read_for_platform(
+            &target.entitlements,
+            target.destination.mac(),
+        )?;
         let mut caps = Vec::new();
         if rights.health {
             caps.push("HealthKit".to_string());
@@ -585,7 +588,12 @@ pub fn summary(args: &BuildArgs) -> Result<String> {
         );
     }
     if plan.targets().any(|t| !t.packages.is_empty()) {
-        lines.push(crate::tr!("La build esegue i manifesti SwiftPM, può avviare plugin e scaricare dipendenze. I moduli Swift richiedono l’SDK iPhoneOS.").into());
+        let sdk = match plan.app.destination {
+            Destination::Device => "iPhoneOS",
+            Destination::ArmSimulator | Destination::IntelSimulator => "iPhoneSimulator",
+            Destination::ArmMac | Destination::IntelMac => "MacOSX",
+        };
+        lines.push(crate::tr!("La build esegue i manifesti SwiftPM, può avviare plugin e scaricare dipendenze. I moduli Swift richiedono l’SDK {}.", sdk).into());
     }
     if plan.app.destination == Destination::Device && plan.targets().any(Target::needs_sdk) {
         lines.push(crate::tr!("Richiede iPhoneOS.sdk.").into());
