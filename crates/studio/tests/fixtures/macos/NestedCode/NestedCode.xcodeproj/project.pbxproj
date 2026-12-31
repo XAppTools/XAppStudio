@@ -1,0 +1,50 @@
+// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  classes = {};
+  objectVersion = 56;
+  objects = {
+    000000000000000000000001 = { isa = PBXProject; attributes = { LastUpgradeCheck = 1640; }; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); targets = (00000000000000000000000B, 00000000000000000000000C, 00000000000000000000000D); mainGroup = 000000000000000000000002; productRefGroup = 000000000000000000000003; projectDirPath = ""; projectRoot = ""; buildConfigurationList = 000000000000000000000022; };
+    000000000000000000000002 = { isa = PBXGroup; children = (000000000000000000000004, 000000000000000000000005, 000000000000000000000006, 000000000000000000000007, 000000000000000000000003); sourceTree = "<group>"; };
+    000000000000000000000003 = { isa = PBXGroup; name = Products; children = (000000000000000000000008, 000000000000000000000009, 00000000000000000000000A); sourceTree = "<group>"; };
+    000000000000000000000004 = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Host.m; sourceTree = SOURCE_ROOT; };
+    000000000000000000000005 = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Service.m; sourceTree = SOURCE_ROOT; };
+    000000000000000000000006 = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = Helper.m; sourceTree = SOURCE_ROOT; };
+    000000000000000000000007 = { isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
+    000000000000000000000008 = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NestedCodeApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+    000000000000000000000009 = { isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = GreetingService.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
+    00000000000000000000000A = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FixtureHelper.app; sourceTree = BUILT_PRODUCTS_DIR; };
+    00000000000000000000000B = { isa = PBXNativeTarget; name = NestedCodeApp; productName = NestedCodeApp; productType = "com.apple.product-type.application"; productReference = 000000000000000000000008; buildConfigurationList = 000000000000000000000023; buildPhases = (00000000000000000000001A, 00000000000000000000001D, 000000000000000000000020, 000000000000000000000021); buildRules = (); dependencies = (000000000000000000000010, 000000000000000000000011); };
+    00000000000000000000000C = { isa = PBXNativeTarget; name = GreetingService; productName = GreetingService; productType = "com.apple.product-type.xpc-service"; productReference = 000000000000000000000009; buildConfigurationList = 000000000000000000000024; buildPhases = (00000000000000000000001B, 00000000000000000000001E); buildRules = (); dependencies = (); };
+    00000000000000000000000D = { isa = PBXNativeTarget; name = FixtureHelper; productName = FixtureHelper; productType = "com.apple.product-type.application"; productReference = 00000000000000000000000A; buildConfigurationList = 000000000000000000000025; buildPhases = (00000000000000000000001C, 00000000000000000000001F); buildRules = (); dependencies = (); };
+    00000000000000000000000E = { isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 00000000000000000000000C; remoteInfo = GreetingService; };
+    00000000000000000000000F = { isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 00000000000000000000000D; remoteInfo = FixtureHelper; };
+    000000000000000000000010 = { isa = PBXTargetDependency; target = 00000000000000000000000C; targetProxy = 00000000000000000000000E; };
+    000000000000000000000011 = { isa = PBXTargetDependency; target = 00000000000000000000000D; targetProxy = 00000000000000000000000F; };
+    000000000000000000000012 = { isa = PBXBuildFile; fileRef = 000000000000000000000004; };
+    000000000000000000000013 = { isa = PBXBuildFile; fileRef = 000000000000000000000005; };
+    000000000000000000000014 = { isa = PBXBuildFile; fileRef = 000000000000000000000006; };
+    000000000000000000000015 = { isa = PBXBuildFile; fileRef = 000000000000000000000007; };
+    000000000000000000000016 = { isa = PBXBuildFile; fileRef = 000000000000000000000007; };
+    000000000000000000000017 = { isa = PBXBuildFile; fileRef = 000000000000000000000007; };
+    000000000000000000000018 = { isa = PBXBuildFile; fileRef = 000000000000000000000009; settings = { ATTRIBUTES = (CodeSignOnCopy); }; };
+    000000000000000000000019 = { isa = PBXBuildFile; fileRef = 00000000000000000000000A; settings = { ATTRIBUTES = (CodeSignOnCopy); }; };
+    00000000000000000000001A = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = (000000000000000000000012); };
+    00000000000000000000001B = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = (000000000000000000000013); };
+    00000000000000000000001C = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = (000000000000000000000014); };
+    00000000000000000000001D = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = (000000000000000000000015); };
+    00000000000000000000001E = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = (000000000000000000000016); };
+    00000000000000000000001F = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = (000000000000000000000017); };
+    000000000000000000000020 = { isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; name = "Embed XPC Services"; dstSubfolderSpec = 16; dstPath = "$(CONTENTS_FOLDER_PATH)/XPCServices"; files = (000000000000000000000018); };
+    000000000000000000000021 = { isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; name = "Embed Login Item Helper"; dstSubfolderSpec = 1; dstPath = Contents/Library/LoginItems; files = (000000000000000000000019); };
+    000000000000000000000022 = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000026); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+    000000000000000000000023 = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000027); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+    000000000000000000000024 = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000028); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+    000000000000000000000025 = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000029); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+    000000000000000000000026 = { isa = XCBuildConfiguration; name = Release; buildSettings = { SDKROOT = macosx; SUPPORTED_PLATFORMS = macosx; MACOSX_DEPLOYMENT_TARGET = 13.0; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 1.0; CODE_SIGNING_ALLOWED = NO; PRODUCT_NAME = "$(TARGET_NAME)"; }; };
+    000000000000000000000027 = { isa = XCBuildConfiguration; name = Release; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = org.example.xappfixtures.nested; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_LSBackgroundOnly = YES; }; };
+    000000000000000000000028 = { isa = XCBuildConfiguration; name = Release; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = org.example.xappfixtures.nested.service; INFOPLIST_FILE = Service.plist; }; };
+    000000000000000000000029 = { isa = XCBuildConfiguration; name = Release; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = org.example.xappfixtures.nested.helper; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_LSUIElement = YES; }; };
+  };
+  rootObject = 000000000000000000000001;
+}

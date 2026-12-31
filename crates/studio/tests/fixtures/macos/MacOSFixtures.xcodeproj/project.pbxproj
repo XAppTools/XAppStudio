@@ -1,0 +1,693 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		000000000000000000000004 /* AppKit.framework */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.framework;
+			path = "System/Library/Frameworks/AppKit.framework";
+			sourceTree = "SDKROOT";
+		};
+		000000000000000000000007 /* AppInfo */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = "AppInfo.plist";
+			sourceTree = "<group>";
+		};
+		000000000000000000000008 /* MainMenu Info */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = "MainMenu/Info.plist";
+			sourceTree = "<group>";
+		};
+		000000000000000000000005 /* FixtureGreeting package */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "Packages/FixtureGreeting";
+		};
+		000000000000000000000006 /* FixtureGreeting product dependency */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000000000005;
+			productName = FixtureGreeting;
+		};
+		00000000000000000000000B /* SwiftUIApp source */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "SwiftUI/FixtureApp.swift";
+			sourceTree = "<group>";
+		};
+		00000000000000000000000A /* SwiftUIApp product */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = "SwiftUIApp.app";
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		00000000000000000000000C /* SwiftUIApp source build */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000000B;
+		};
+		00000000000000000000000D /* SwiftUIApp sources phase */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (00000000000000000000000C,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000000E /* SwiftUIApp resources phase */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000000F /* SwiftUIApp framework phase */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000010 /* SwiftUIApp Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.xappfixtures.swiftuiapp;
+				INFOPLIST_FILE = "AppInfo.plist";
+			};
+			name = Release;
+		};
+		000000000000000000000011 /* SwiftUIApp configuration list */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (000000000000000000000010,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000009 /* SwiftUIApp target */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000011;
+			buildPhases = (00000000000000000000000D, 00000000000000000000000E, 00000000000000000000000F,);
+			buildRules = ();
+			dependencies = ();
+			name = SwiftUIApp;
+			productName = SwiftUIApp;
+			productReference = 00000000000000000000000A;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000014 /* AssetsApp source */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "AssetsApp/FixtureApp.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000013 /* AssetsApp product */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = "AssetsApp.app";
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		000000000000000000000015 /* AssetsApp source build */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000014;
+		};
+		000000000000000000000016 /* AssetsApp sources phase */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000000015,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000017 /* AssetsApp resource */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder.assetcatalog;
+			path = "AssetsApp/Assets.xcassets";
+			sourceTree = "<group>";
+		};
+		000000000000000000000018 /* AssetsApp resource build */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000017;
+		};
+		000000000000000000000019 /* AssetsApp resources phase */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000000018,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000001A /* AssetsApp framework phase */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000001B /* AssetsApp Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.xappfixtures.assetsapp;
+				INFOPLIST_FILE = "AppInfo.plist";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+			};
+			name = Release;
+		};
+		00000000000000000000001C /* AssetsApp configuration list */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (00000000000000000000001B,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000012 /* AssetsApp target */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000001C;
+			buildPhases = (000000000000000000000016, 000000000000000000000019, 00000000000000000000001A,);
+			buildRules = ();
+			dependencies = ();
+			name = AssetsApp;
+			productName = AssetsApp;
+			productReference = 000000000000000000000013;
+			productType = "com.apple.product-type.application";
+		};
+		00000000000000000000001F /* AppKitApp source */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = "AppKit/main.m";
+			sourceTree = "<group>";
+		};
+		00000000000000000000001E /* AppKitApp product */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = "AppKitApp.app";
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		000000000000000000000020 /* AppKitApp source build */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000001F;
+		};
+		000000000000000000000021 /* AppKitApp sources phase */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000000020,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000022 /* AppKitApp resources phase */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000023 /* AppKitApp AppKit build */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000004;
+		};
+		000000000000000000000024 /* AppKitApp framework phase */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000000023,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000025 /* AppKitApp Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.xappfixtures.appkitapp;
+				INFOPLIST_FILE = "AppInfo.plist";
+			};
+			name = Release;
+		};
+		000000000000000000000026 /* AppKitApp configuration list */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (000000000000000000000025,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000001D /* AppKitApp target */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000026;
+			buildPhases = (000000000000000000000021, 000000000000000000000022, 000000000000000000000024,);
+			buildRules = ();
+			dependencies = ();
+			name = AppKitApp;
+			productName = AppKitApp;
+			productReference = 00000000000000000000001E;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000029 /* MainMenu source */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = "MainMenu/main.m";
+			sourceTree = "<group>";
+		};
+		000000000000000000000028 /* MainMenu product */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = "MainMenu.app";
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		00000000000000000000002A /* MainMenu source build */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000029;
+		};
+		00000000000000000000002B /* MainMenu sources phase */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (00000000000000000000002A,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000002C /* MainMenu resource */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file.xib;
+			path = "MainMenu/MainMenu.xib";
+			sourceTree = "<group>";
+		};
+		00000000000000000000002D /* MainMenu resource build */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000002C;
+		};
+		00000000000000000000002E /* MainMenu resources phase */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (00000000000000000000002D,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000002F /* MainMenu AppKit build */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000004;
+		};
+		000000000000000000000030 /* MainMenu framework phase */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (00000000000000000000002F,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000031 /* MainMenu Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.xappfixtures.mainmenu;
+				INFOPLIST_FILE = "MainMenu/Info.plist";
+			};
+			name = Release;
+		};
+		000000000000000000000032 /* MainMenu configuration list */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (000000000000000000000031,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000027 /* MainMenu target */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000032;
+			buildPhases = (00000000000000000000002B, 00000000000000000000002E, 000000000000000000000030,);
+			buildRules = ();
+			dependencies = ();
+			name = MainMenu;
+			productName = MainMenu;
+			productReference = 000000000000000000000028;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000035 /* LocalizedPackage source */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "LocalizedPackage/FixtureApp.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000034 /* LocalizedPackage product */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = "LocalizedPackage.app";
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		000000000000000000000036 /* LocalizedPackage source build */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000035;
+		};
+		000000000000000000000037 /* LocalizedPackage sources phase */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000000036,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000038 /* Localizable en */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.strings;
+			name = "en";
+			path = "LocalizedPackage/en.lproj/Localizable.strings";
+			sourceTree = "<group>";
+		};
+		000000000000000000000039 /* Localizable it */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.strings;
+			name = "it";
+			path = "LocalizedPackage/it.lproj/Localizable.strings";
+			sourceTree = "<group>";
+		};
+		00000000000000000000003A /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			name = Localizable.strings;
+			children = (000000000000000000000038, 000000000000000000000039,);
+			sourceTree = "<group>";
+		};
+		00000000000000000000003B /* Localizable.strings build */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000003A;
+		};
+		00000000000000000000003C /* LocalizedPackage resources phase */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (00000000000000000000003B,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000003D /* LocalizedPackage package build */ = {
+			isa = PBXBuildFile;
+			productRef = 000000000000000000000006;
+		};
+		00000000000000000000003E /* LocalizedPackage framework phase */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (00000000000000000000003D,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000003F /* LocalizedPackage Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.xappfixtures.localizedpackage;
+				INFOPLIST_FILE = "AppInfo.plist";
+			};
+			name = Release;
+		};
+		000000000000000000000040 /* LocalizedPackage configuration list */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (00000000000000000000003F,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000033 /* LocalizedPackage target */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000040;
+			buildPhases = (000000000000000000000037, 00000000000000000000003C, 00000000000000000000003E,);
+			buildRules = ();
+			dependencies = ();
+			name = LocalizedPackage;
+			productName = LocalizedPackage;
+			productReference = 000000000000000000000034;
+			productType = "com.apple.product-type.application";
+			packageProductDependencies = (000000000000000000000006,);
+		};
+		000000000000000000000043 /* FrameworkApp source */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "FrameworkApp/FixtureApp.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000042 /* FrameworkApp product */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = "FrameworkApp.app";
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		000000000000000000000044 /* FrameworkApp source build */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000043;
+		};
+		000000000000000000000045 /* FrameworkApp sources phase */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000000044,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000046 /* FrameworkApp resources phase */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000049 /* FrameworkApp SupportKit link */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000048;
+		};
+		00000000000000000000004A /* FrameworkApp SupportKit proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000047;
+			remoteInfo = SupportKit;
+		};
+		00000000000000000000004B /* FrameworkApp SupportKit dependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000000000047;
+			targetProxy = 00000000000000000000004A;
+		};
+		00000000000000000000004C /* FrameworkApp framework phase */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000000049,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000004D /* FrameworkApp SupportKit embed */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000048;
+			settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy,); };
+		};
+		00000000000000000000004E /* FrameworkApp embed phase */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (00000000000000000000004D,);
+			runOnlyForDeploymentPostprocessing = 0;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			name = "Embed Frameworks";
+		};
+		00000000000000000000004F /* FrameworkApp Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.xappfixtures.frameworkapp;
+				INFOPLIST_FILE = "AppInfo.plist";
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
+			};
+			name = Release;
+		};
+		000000000000000000000050 /* FrameworkApp configuration list */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (00000000000000000000004F,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000041 /* FrameworkApp target */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000050;
+			buildPhases = (000000000000000000000045, 000000000000000000000046, 00000000000000000000004C, 00000000000000000000004E,);
+			buildRules = ();
+			dependencies = (00000000000000000000004B,);
+			name = FrameworkApp;
+			productName = FrameworkApp;
+			productReference = 000000000000000000000042;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000051 /* SupportKit source */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "SupportKit/SupportKit.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000048 /* SupportKit product */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.framework;
+			includeInIndex = 0;
+			path = "SupportKit.framework";
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		000000000000000000000052 /* SupportKit source build */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000051;
+		};
+		000000000000000000000053 /* SupportKit sources phase */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000000052,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000054 /* SupportKit resources phase */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000055 /* SupportKit framework phase */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000056 /* SupportKit Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.xappfixtures.supportkit;
+				DEFINES_MODULE = YES;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				FRAMEWORK_VERSION = A;
+				SKIP_INSTALL = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+			};
+			name = Release;
+		};
+		000000000000000000000057 /* SupportKit configuration list */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (000000000000000000000056,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000047 /* SupportKit target */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000057;
+			buildPhases = (000000000000000000000053, 000000000000000000000054, 000000000000000000000055,);
+			buildRules = ();
+			dependencies = ();
+			name = SupportKit;
+			productName = SupportKit;
+			productReference = 000000000000000000000048;
+			productType = "com.apple.product-type.framework";
+		};
+		00000000000000000000005B /* StoryboardApp source */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.objc;
+			path = "StoryboardApp/main.m";
+			sourceTree = "<group>";
+		};
+		00000000000000000000005C /* StoryboardApp Info */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = "StoryboardApp/Info.plist";
+			sourceTree = "<group>";
+		};
+		00000000000000000000005D /* StoryboardApp base storyboard */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = file.storyboard;
+			name = Base;
+			path = "StoryboardApp/Base.lproj/Main.storyboard";
+			sourceTree = "<group>";
+		};
+		00000000000000000000005E /* Main.storyboard */ = {
+			isa = PBXVariantGroup;
+			children = (00000000000000000000005D,);
+			name = Main.storyboard;
+			sourceTree = "<group>";
+		};
+		00000000000000000000005F /* StoryboardApp product */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = StoryboardApp.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		000000000000000000000060 /* StoryboardApp source build */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000005B;
+		};
+		000000000000000000000061 /* Main.storyboard build */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000005E;
+		};
+		000000000000000000000062 /* StoryboardApp AppKit build */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000004;
+		};
+		000000000000000000000063 /* StoryboardApp sources phase */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000000060,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000064 /* StoryboardApp resources phase */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000000061,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000065 /* StoryboardApp frameworks phase */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (000000000000000000000062,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000066 /* StoryboardApp Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.xappfixtures.storyboardapp;
+				INFOPLIST_FILE = "StoryboardApp/Info.plist";
+			};
+			name = Release;
+		};
+		000000000000000000000067 /* StoryboardApp configuration list */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (000000000000000000000066,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000005A /* StoryboardApp target */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000067;
+			buildPhases = (000000000000000000000063, 000000000000000000000064, 000000000000000000000065,);
+			buildRules = ();
+			dependencies = ();
+			name = StoryboardApp;
+			productName = StoryboardApp;
+			productReference = 00000000000000000000005F;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (00000000000000000000000A, 000000000000000000000013, 00000000000000000000001E, 000000000000000000000028, 000000000000000000000034, 000000000000000000000042, 000000000000000000000048, 00000000000000000000005F,);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		000000000000000000000002 /* Group */ = {
+			isa = PBXGroup;
+			children = (000000000000000000000004, 000000000000000000000007, 000000000000000000000008, 00000000000000000000000B, 000000000000000000000014, 000000000000000000000017, 00000000000000000000001F, 000000000000000000000029, 00000000000000000000002C, 000000000000000000000035, 00000000000000000000003A, 000000000000000000000043, 000000000000000000000051, 00000000000000000000005B, 00000000000000000000005C, 00000000000000000000005E, 000000000000000000000003,);
+			sourceTree = "<group>";
+		};
+		000000000000000000000058 /* Project Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				SWIFT_VERSION = 5.0;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 1.0;
+				CODE_SIGNING_ALLOWED = NO;
+			};
+			name = Release;
+		};
+		000000000000000000000059 /* Project configuration list */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (000000000000000000000058,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000001 /* Project */ = {
+			isa = PBXProject;
+			attributes = { LastUpgradeCheck = 1640; };
+			buildConfigurationList = 000000000000000000000059;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base, it,);
+			mainGroup = 000000000000000000000002;
+			productRefGroup = 000000000000000000000003;
+			projectDirPath = "";
+			projectRoot = "";
+			packageReferences = (000000000000000000000005,);
+			targets = (000000000000000000000009, 000000000000000000000012, 00000000000000000000001D, 000000000000000000000027, 000000000000000000000033, 000000000000000000000041, 000000000000000000000047, 00000000000000000000005A,);
+		};
+	};
+	rootObject = 000000000000000000000001;
+}
