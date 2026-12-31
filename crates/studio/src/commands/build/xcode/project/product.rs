@@ -330,6 +330,7 @@ pub(in crate::commands::build::xcode) fn make_target(
         extension,
         xpc_service,
         embedded_location: extension.then_some(EmbeddedLocation::Extension),
+        embedded_parent: None,
         settings,
         info,
         entitlements,

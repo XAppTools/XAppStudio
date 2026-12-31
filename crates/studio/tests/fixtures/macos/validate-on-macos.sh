@@ -35,7 +35,6 @@ check_macho() {
     expected=$(printf '%s\n' "$archs" | tr ' ' '\n' | sort)
     test "$actual" = "$expected"
     for arch in $archs; do
-        xcrun lipo "$bin" -verify_arch "$arch"
         xcrun vtool -arch "$arch" -show-build "$bin" | grep -Eq 'platform[[:space:]]+(MACOS|macos)'
         xcrun vtool -arch "$arch" -show-build "$bin" | grep -Eq 'minos[[:space:]]+13\.0(\.0)?$'
         dependencies=$(xcrun otool -arch "$arch" -L "$bin")

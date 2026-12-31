@@ -126,7 +126,18 @@ pub(super) fn build(plan: &Plan, app: &Path, args: &BuildArgs) -> Result<()> {
             }
         }
     }
-    for ext in plan.embedded() {
+    let mut embedded = plan.embedded().collect::<Vec<_>>();
+    if plan.app.destination.mac() {
+        embedded.sort_by_key(|target| {
+            std::cmp::Reverse(
+                target
+                    .bundle_subpath()
+                    .map(|path| path.components().count())
+                    .unwrap_or_default(),
+            )
+        });
+    }
+    for ext in embedded {
         let dir = app.join(
             ext.bundle_subpath()
                 .context("Embedded target location missing")?,
@@ -635,7 +646,7 @@ fn compile_target(
         || !target.framework_dirs.is_empty()
         || !target.embedded_frameworks.is_empty()
     {
-        runpaths.extend(target.framework_runpaths().into_iter().map(str::to_owned));
+        runpaths.extend(target.framework_runpaths());
     }
     if target.destination.mac() {
         if target.dynamic_framework {

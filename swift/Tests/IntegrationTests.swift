@@ -93,4 +93,34 @@ private func workspace() throws -> URL {
     #expect(try Data(contentsOf: output) == original)
     await #expect(throws: XAppError.self) { try await signed.inspect(verifyProfiles: true) }
     await #expect(throws: XAppError.self) { try await ipa.sign(to: output, with: .adHoc) }
+
+    let desktop = pbx.replacingOccurrences(of: "IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos", with: "MACOSX_DEPLOYMENT_TARGET = 13.0; SDKROOT = macosx")
+    try Data(desktop.utf8).write(to: project.appendingPathComponent("project.pbxproj"))
+    let sdk = dir.appendingPathComponent("MacOSX.sdk")
+    let libraries = sdk.appendingPathComponent("usr/lib")
+    try FileManager.default.createDirectory(at: libraries, withIntermediateDirectories: true)
+    try Data(#"{"CanonicalName":"macosx14.0","Version":"14.0"}"#.utf8).write(to: sdk.appendingPathComponent("SDKSettings.json"))
+    try Data("""
+    --- !tapi-tbd
+    tbd-version: 4
+    targets: [ arm64-macos, x86_64-macos ]
+    install-name: '/usr/lib/libSystem.B.dylib'
+    exports:
+      - targets: [ arm64-macos, x86_64-macos ]
+        symbols: [ dyld_stub_binder ]
+    ...
+    """.utf8).write(to: libraries.appendingPathComponent("libSystem.tbd"))
+    var mac = XAppProject(project, sdk: sdk, triple: "universal-apple-macosx13.0")
+    mac.minimumMacOS = "13.0"
+    mac.macSigning = .adHoc
+    mac.macHardenedRuntime = true
+    let macPlan = try await mac.plan()
+    #expect(macPlan.platform == "macosx")
+    #expect(macPlan.architectures == ["arm64", "x86_64"])
+    #expect(macPlan.project.app.minimum == "13.0")
+    let macProduct = try await mac.build(output: dir.appendingPathComponent("Desktop.app"))
+    #expect(macProduct.architectures == ["arm64", "x86_64"])
+    #expect(macProduct.signed == true)
+    let macApp = try #require(macProduct.macOSApplication)
+    _ = try await macApp.verifySignature()
 }

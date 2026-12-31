@@ -44,10 +44,12 @@ public struct BuildPlan: Decodable, Sendable {
         public let minimum: String?
         public let sources: [String]
         public let resources: [String]
+        public let embeddedParent: String?
 
         private enum CodingKeys: String, CodingKey {
             case name, product, minimum, sources, resources
             case bundleID = "bundle_id"
+            case embeddedParent = "embedded_parent"
         }
     }
 }

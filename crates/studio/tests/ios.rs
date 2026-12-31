@@ -2279,7 +2279,7 @@ fn macos_universal_dylib_resource_bundle_and_zip() {
         .replace("SRC,DATA,EMBED,", "SRC,LINK,COPY,DATA,").replace("dependencies = (D,);", "dependencies = (KD,BD,);")
         .replace("files = (RES,);", "files = (RES,BF,);");
     let project = root.join("Sample.xcodeproj");
-    fs::write(project.join("project.pbxproj"), pbx).unwrap();
+    fs::write(project.join("project.pbxproj"), &pbx).unwrap();
     let plan = build(
         &project,
         &["--plan", "--triple", "universal-apple-macosx13.0"],
@@ -2361,6 +2361,67 @@ fn macos_universal_dylib_resource_bundle_and_zip() {
             panic!("expected universal binary")
         };
         assert_eq!(fat.narches, 2);
+    }
+    #[cfg(unix)]
+    {
+        // A versioned framework uses real relative links on the Linux host.
+        // Reuse the same native C sources and SDK metadata to exercise staging.
+        let framework_project = pbx
+            .replace("com.apple.product-type.library.dynamic", "com.apple.product-type.framework")
+            .replace("path=libKit.dylib", "path=Kit.framework")
+            .replace("KSET={isa=XCBuildConfiguration;name=Release;buildSettings={};}", "KSET={isa=XCBuildConfiguration;name=Release;buildSettings={PRODUCT_BUNDLE_IDENTIFIER=org.example.kit;GENERATE_INFOPLIST_FILE=YES;FRAMEWORK_VERSION=B;};}");
+        fs::write(project.join("project.pbxproj"), framework_project).unwrap();
+        let entitlements = root.join("Mac.entitlements");
+        plist::to_file_xml(
+            &entitlements,
+            &json!({"com.apple.security.app-sandbox":true}),
+        )
+        .unwrap();
+        let archive = root.join("Versioned.zip");
+        build(
+            &project,
+            &[
+                "--triple",
+                "universal-apple-macosx13.0",
+                "--sdk",
+                root.to_str().unwrap(),
+                "--mac-signing",
+                "ad-hoc",
+                "--mac-entitlements",
+                entitlements.to_str().unwrap(),
+                "--output",
+                archive.to_str().unwrap(),
+            ],
+            true,
+        );
+        let mut zip = zip::ZipArchive::new(fs::File::open(archive).unwrap()).unwrap();
+        let prefix = "Versioned.app/Contents/Frameworks/Kit.framework";
+        for (name, target) in [
+            ("Versions/Current", "B"),
+            ("Kit", "Versions/Current/Kit"),
+            ("Resources", "Versions/Current/Resources"),
+        ] {
+            let mut entry = zip.by_name(&format!("{prefix}/{name}")).unwrap();
+            assert_eq!(entry.unix_mode().unwrap() & 0o170000, 0o120000);
+            let mut actual = String::new();
+            entry.read_to_string(&mut actual).unwrap();
+            assert_eq!(actual, target);
+        }
+        let mut binary = Vec::new();
+        zip.by_name(&format!("{prefix}/Versions/B/Kit"))
+            .unwrap()
+            .read_to_end(&mut binary)
+            .unwrap();
+        let goblin::mach::Mach::Fat(fat) = goblin::mach::Mach::parse(&binary).unwrap() else {
+            panic!("expected universal framework")
+        };
+        assert_eq!(fat.narches, 2);
+        for slice in fat.iter_arches() {
+            let slice = slice.unwrap();
+            let macho = goblin::mach::MachO::parse(slice.slice(&binary), 0).unwrap();
+            assert_eq!(macho.name, Some("@rpath/Kit.framework/Versions/B/Kit"));
+        }
+        fs::write(project.join("project.pbxproj"), &pbx).unwrap();
     }
     let newer_library = root.join("Newer.dylib");
     build(
@@ -2527,6 +2588,33 @@ fn macos_nested_helper_xpc_and_extension_are_signed() {
     );
     assert_eq!(plan["project"]["xpc_services"][0]["name"], "Service");
     assert_eq!(plan["project"]["helper_apps"][0]["name"], "Helper");
+    let rejected = root.join("UnauthorizedGroup.app");
+    let result = build(
+        &project,
+        &[
+            "--target",
+            "Example",
+            "--triple",
+            "arm64-apple-macosx13.0",
+            "--sdk",
+            root.to_str().unwrap(),
+            "--mac-signing",
+            "ad-hoc",
+            "--mac-entitlements",
+            entitlements.to_str().unwrap(),
+            "--output",
+            rejected.to_str().unwrap(),
+        ],
+        false,
+    );
+    assert!(
+        result["error"].as_str().unwrap().contains(
+            "Registered application groups require a matching macOS provisioning profile"
+        )
+    );
+    assert!(!rejected.exists());
+    fs::copy(&entitlements, root.join("Widget/Widget.entitlements")).unwrap();
+    fs::copy(&entitlements, root.join("App Code/App.entitlements")).unwrap();
     let app = root.join("SignedNested.app");
     build(
         &project,
@@ -2559,6 +2647,54 @@ fn macos_nested_helper_xpc_and_extension_are_signed() {
             panic!("expected universal binary")
         };
         assert_eq!(fat.narches, 2);
+    }
+    let recursive = pbx
+        .replace(
+            "buildPhases=(HS,);buildConfigurationList=HX;",
+            "buildPhases=(HS,XPC,);dependencies=(SD,);buildConfigurationList=HX;",
+        )
+        .replace("SRC,DATA,EMBED,LOGIN,XPC,", "SRC,DATA,EMBED,LOGIN,")
+        .replace("dependencies = (D,HD,SD,);", "dependencies = (D,HD,);");
+    fs::write(project.join("project.pbxproj"), recursive).unwrap();
+    let app = root.join("Recursive.app");
+    build(
+        &project,
+        &[
+            "--target",
+            "Example",
+            "--triple",
+            "universal-apple-macosx13.0",
+            "--sdk",
+            root.to_str().unwrap(),
+            "--mac-signing",
+            "ad-hoc",
+            "--output",
+            app.to_str().unwrap(),
+        ],
+        true,
+    );
+    xapp_signer::verify_macos_app(&app).unwrap();
+    let service = app
+        .join("Contents/Library/LoginItems/Helper.app/Contents/XPCServices/Service.xpc/Contents");
+    assert!(service.join("_CodeSignature/CodeResources").is_file());
+    let bytes = fs::read(service.join("MacOS/Service")).unwrap();
+    let goblin::mach::Mach::Fat(fat) = goblin::mach::Mach::parse(&bytes).unwrap() else {
+        panic!("expected universal XPC")
+    };
+    assert_eq!(fat.narches, 2);
+    for slice in fat.iter_arches() {
+        let slice = slice.unwrap();
+        let macho = goblin::mach::MachO::parse(slice.slice(&bytes), 0).unwrap();
+        assert!(
+            macho
+                .rpaths
+                .contains(&"@executable_path/../../../../Frameworks")
+        );
+        assert!(
+            macho
+                .rpaths
+                .contains(&"@executable_path/../../../../../../../../Frameworks")
+        );
     }
 }
 

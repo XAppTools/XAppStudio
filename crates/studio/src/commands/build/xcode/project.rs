@@ -310,28 +310,50 @@ impl Project {
         let mut helper_apps = Vec::new();
         let mut identifiers = BTreeSet::from([app.bundle_id.clone()]);
         let mut locations = BTreeSet::new();
-        for (child, location) in embedded {
+        let mut pending = std::collections::VecDeque::from_iter(
+            embedded
+                .into_iter()
+                .map(|(child, location)| (child, location, None::<PathBuf>, 1usize)),
+        );
+        while let Some((child, location, parent, depth)) = pending.pop_front() {
             let (mut child, nested) = self.target(&child, build, &mut blockers)?;
             ensure!(
-                nested.is_empty(),
+                nested.is_empty() || app.destination.mac(),
                 crate::tr!("Estensione annidata non supportata")
             );
+            ensure!(depth <= 128, "Embedded macOS bundle graph is too deep");
             ensure!(
                 identifiers.insert(child.bundle_id.clone()),
                 "Duplicate embedded bundle identifier {}",
                 child.bundle_id
             );
             child.embedded_location = Some(location);
+            child.embedded_parent = parent.clone();
+            let path = child
+                .bundle_subpath()
+                .context("Embedded target location missing")?;
             ensure!(
-                locations.insert(
-                    child
-                        .bundle_subpath()
-                        .context("Embedded target location missing")?
-                        .to_string_lossy()
-                        .to_ascii_lowercase()
-                ),
+                locations.insert(path.to_string_lossy().to_ascii_lowercase()),
                 "Duplicate embedded product path for {}",
                 child.product
+            );
+            if app.destination.mac() && child.extension {
+                let owner = if let Some(parent) = &parent {
+                    extensions
+                        .iter()
+                        .chain(&xpc_services)
+                        .chain(&helper_apps)
+                        .find(|target: &&Target| target.bundle_subpath().as_ref() == Some(parent))
+                        .context("Missing embedded extension owner")?
+                } else {
+                    &app
+                };
+                validate_extensions(owner, std::slice::from_ref(&child))?;
+            }
+            pending.extend(
+                nested
+                    .into_iter()
+                    .map(|(target, location)| (target, location, Some(path.clone()), depth + 1)),
             );
             match location {
                 EmbeddedLocation::Extension => {
@@ -356,7 +378,9 @@ impl Project {
                 }
             }
         }
-        validate_extensions(&app, &extensions)?;
+        if !app.destination.mac() {
+            validate_extensions(&app, &extensions)?;
+        }
         let mut static_libraries = Vec::new();
         let mut visiting = BTreeSet::new();
         for consumer in std::iter::once(&app)
@@ -388,6 +412,18 @@ impl Project {
                         .any(|lib| lib.name == *name && lib.dynamic())
                     && !app.embedded_targets.contains(name)
                     && !target.embedded_targets.contains(name)
+                    && !target.embedded_parent.as_ref().is_some_and(|parent| {
+                        extensions
+                            .iter()
+                            .chain(&xpc_services)
+                            .chain(&helper_apps)
+                            .any(|owner| {
+                                owner
+                                    .bundle_subpath()
+                                    .is_some_and(|path| parent.starts_with(path))
+                                    && owner.embedded_targets.contains(name)
+                            })
+                    })
                 {
                     blockers.push(crate::tr!(
                         "{}: incorpora {name}.framework nella fase Frameworks di copia dell’app",

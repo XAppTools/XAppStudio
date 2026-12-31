@@ -68,6 +68,8 @@ struct Target {
     xpc_service: bool,
     #[serde(skip)]
     embedded_location: Option<EmbeddedLocation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    embedded_parent: Option<PathBuf>,
     static_library: bool,
     dynamic_framework: bool,
     dynamic_library: bool,
@@ -336,20 +338,66 @@ impl Target {
             EmbeddedLocation::LoginItem => ("Library/LoginItems", "app"),
             EmbeddedLocation::HelperApp => ("Helpers", "app"),
         };
-        Some(Path::new(directory).join(format!("{}.{extension}", self.product)))
+        Some(
+            self.embedded_parent
+                .as_deref()
+                .unwrap_or_else(|| Path::new(""))
+                .join(directory)
+                .join(format!("{}.{extension}", self.product)),
+        )
     }
 
-    fn framework_runpaths(&self) -> Vec<&'static str> {
-        if self.embedded_location == Some(EmbeddedLocation::LoginItem) {
-            vec![
-                "@executable_path/../Frameworks",
-                "@executable_path/../../../../../Frameworks",
-            ]
-        } else {
-            self.destination
-                .framework_runpaths(self.embedded_location.is_some())
-                .collect()
+    /// Bundle path relative to the containing application's Contents directory.
+    fn desktop_bundle_subpath(&self) -> Option<PathBuf> {
+        let staging = self.bundle_subpath()?;
+        let mut path = PathBuf::new();
+        let mut components = staging.components().peekable();
+        while let Some(component) = components.next() {
+            path.push(component.as_os_str());
+            if components.peek().is_some()
+                && matches!(
+                    Path::new(component.as_os_str())
+                        .extension()
+                        .and_then(|s| s.to_str()),
+                    Some("app" | "appex" | "xpc")
+                )
+            {
+                path.push("Contents");
+            }
         }
+        Some(path)
+    }
+
+    fn framework_runpaths(&self) -> Vec<String> {
+        if self.destination.mac()
+            && let Some(path) = self.desktop_bundle_subpath()
+        {
+            let depth = path.components().count() + 2;
+            let mut parents = path
+                .components()
+                .enumerate()
+                .filter(|(index, component)| {
+                    *index + 1 < depth - 2
+                        && matches!(
+                            Path::new(component.as_os_str())
+                                .extension()
+                                .and_then(|s| s.to_str()),
+                            Some("app" | "appex" | "xpc")
+                        )
+                })
+                .map(|(index, _)| depth - index - 2)
+                .collect::<Vec<_>>();
+            parents.reverse();
+            return std::iter::once(1)
+                .chain(parents)
+                .chain(std::iter::once(depth))
+                .map(|levels| format!("@executable_path/{}Frameworks", "../".repeat(levels)))
+                .collect();
+        }
+        self.destination
+            .framework_runpaths(self.embedded_location.is_some())
+            .map(str::to_owned)
+            .collect()
     }
     fn standalone_extension(&self) -> Option<&'static str> {
         if self.static_library {
@@ -412,6 +460,16 @@ impl Plan {
         std::iter::once(&self.app)
             .chain(self.embedded())
             .chain(self.static_libraries.iter())
+    }
+    fn helper_folders(&self, parent: Option<&Path>) -> Vec<&'static str> {
+        self.helper_apps
+            .iter()
+            .filter(|target| target.embedded_parent.as_deref() == parent)
+            .map(|target| match target.embedded_location {
+                Some(EmbeddedLocation::LoginItem) => "Library",
+                _ => "Helpers",
+            })
+            .collect()
     }
 }
 
@@ -707,26 +765,23 @@ pub(super) fn compile(args: &BuildArgs, report: &mut serde_json::Value) -> Resul
                 standalone.unwrap_or("app")
             ));
             build_product(&plan, &app, request)?;
-            for ext in plan.embedded() {
-                desktop_layout(
-                    &app.join(
-                        ext.bundle_subpath()
-                            .context("Embedded target location missing")?,
-                    ),
-                    ext,
-                    &[],
-                )?;
+            let mut embedded = plan.embedded().collect::<Vec<_>>();
+            embedded.sort_by_key(|target| {
+                std::cmp::Reverse(
+                    target
+                        .bundle_subpath()
+                        .map(|path| path.components().count())
+                        .unwrap_or_default(),
+                )
+            });
+            for ext in embedded {
+                let path = ext
+                    .bundle_subpath()
+                    .context("Embedded target location missing")?;
+                desktop_layout(&app.join(&path), ext, &plan.helper_folders(Some(&path)))?;
             }
             if standalone.is_none() {
-                let folders = plan
-                    .helper_apps
-                    .iter()
-                    .map(|target| match target.embedded_location {
-                        Some(EmbeddedLocation::LoginItem) => "Library",
-                        _ => "Helpers",
-                    })
-                    .collect::<Vec<_>>();
-                desktop_layout(&app, &plan.app, &folders)?;
+                desktop_layout(&app, &plan.app, &plan.helper_folders(None))?;
             }
             if !plan.app.static_library {
                 super::macos::validate_bundle_code(&app, plan.app.destination, &plan.app.minimum)?;
@@ -881,7 +936,7 @@ fn sign_desktop(args: &BuildArgs, plan: &Plan, stage: &Path, app: &Path) -> Resu
                 PathBuf::from("Contents")
                     .join(
                         target
-                            .bundle_subpath()
+                            .desktop_bundle_subpath()
                             .context("Embedded target location missing")?,
                     )
                     .join("Contents/MacOS")

@@ -112,7 +112,7 @@ if let app = application.macOSApplication {
 }
 ```
 
-Use `.identity` with `macIdentity` for a local PKCS#12 file. Set `macEntitlements`, `macProvision` and `macTimestamp` when required. Set `XAPP_MAC_P12_PASSWORD` in the host process environment for password-protected identities. Use `.unsigned` to omit signing. The desktop output is an application or archive URL. The Rust library owns project planning, linking, signing and archive creation.
+Use `.identity` with `macIdentity` for a local PKCS#12 file. Set `macEntitlements`, `macProvision` and `macTimestamp` when required. Set `XAPP_MAC_P12_PASSWORD` in the host process environment for password-protected identities. Use `.unsigned` to omit signing. The desktop output is an application or archive URL. The Rust library owns project planning, linking, signing and archive creation. The native integration test builds and verifies a signed universal desktop application with a synthetic SDK. Use `swift test --jobs 1 --build-system native` with the same library and link options as the examples above.
 
 Planning reads project metadata without evaluating Package.swift. Build only trusted inputs. Build scripts, dependencies and plugins can run code. Specify new output files. Ad hoc signing is for local inspection. To install on an iPhone, use `.pem(files:profiles:)` or `.apple(account:teamID:)`. Request `preserveCapabilities: true` to check the original requests. Calling `inspect(verifyProfiles: true)` checks the embedded profiles against the executables. It does not validate the CMS trust chain.
 
