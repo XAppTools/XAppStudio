@@ -67,6 +67,23 @@ sh crates/studio/tests/fixtures/macos/NestedCode/validate-on-macos.sh /path/to/N
 This fixture launches the helper directly. Login-item registration and
 system-managed launching require separate tests.
 
+## Precompiled Metal resource fixture
+
+`MetalResource/MetalResourceApp.xcodeproj` loads `default.metallib` from its
+application bundle and executes a compute kernel. Create the library from
+`Reference.metal` with an authorized destination-compatible Metal toolchain.
+On macOS, run these commands from a disposable copy of `MetalResource`.
+
+```sh
+xcrun --sdk macosx metal -target air64-apple-macosx13.0 -c Reference.metal -o Reference.air
+xcrun --sdk macosx metallib Reference.air -o default.metallib
+```
+
+Build the project with Xcode or use the resulting source-derived library in
+the copied project on a supported build host. The generated library is an
+integration-test input and must remain outside source control. The application
+exits successfully only when Metal executes the bundled kernel correctly.
+
 ## Apple reference and launch validation
 
 On a Mac with Xcode selected, copy the cross-built directory without
