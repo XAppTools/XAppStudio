@@ -40,7 +40,7 @@ fn link(app: &Path, plan: Plan, linker: &Path) -> Result<()> {
     cmd.args(plan.arguments);
     let mut seen = std::collections::BTreeSet::new();
     for reference in plan.references {
-        let (library, _) = xcode::device_library(&reference.path)?;
+        let (library, _) = xcode::platform_library(&reference.path, super::Destination::Device)?;
         if !seen.insert(library.clone()) {
             continue;
         }
@@ -65,7 +65,8 @@ fn link(app: &Path, plan: Plan, linker: &Path) -> Result<()> {
                 cmd.arg("-force_load");
             }
         } else {
-            xcode::embed(&library, app).with_context(|| binary.display().to_string())?;
+            xcode::embed(&library, app, super::Destination::Device, None)
+                .with_context(|| binary.display().to_string())?;
         }
         cmd.arg(binary);
     }
@@ -92,6 +93,10 @@ pub(super) fn compile(root: &Path, app: &Path, sdk: Option<&Path>, args: &[Strin
     fs::write(
         temp.path().join("paths.ps1"),
         include_str!("dotnet/paths.ps1"),
+    )?;
+    fs::write(
+        temp.path().join("native-assets.ps1"),
+        include_str!("dotnet/native-assets.ps1"),
     )?;
     fs::write(
         temp.path().join("runtime-image.ps1"),

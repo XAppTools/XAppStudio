@@ -612,6 +612,32 @@ fn dropping_a_workspace_only_prepares_the_build() {
 }
 
 #[test]
+fn project_triple_switches_sdk_and_output_without_changing_device_preferences() {
+    let mut app = App {
+        sdk_choice: Some("iPhoneOS.sdk".into()),
+        ..App::default()
+    };
+    let _ = app.update(Msg::Project("Daily.xcodeproj".into()));
+    let _ = app.update(Msg::Scheme("Daily".into()));
+    let _ = app.update(Msg::Triple("arm64-apple-macosx13.0".into()));
+    assert!(app.project.sdk.is_none() && !app.needs_sdk_lookup());
+    let _ = app.update(Msg::AppSdk("MacOSX.sdk".into()));
+    let _ = app.update(Msg::AppOutput("Daily.app".into()));
+    assert_eq!(app.project.output.as_deref(), Some(Path::new("Daily.app")));
+    let _ = app.update(Msg::MacSigning(MacSigningMode::AdHoc));
+    let _ = app.update(Msg::MacHardenedRuntime(true));
+    let _ = app.update(Msg::MacosVersion("13.0".into()));
+    assert_eq!(app.project.macos_version.as_deref(), Some("13.0"));
+    assert_eq!(app.project.mac_signing, MacSigningMode::AdHoc);
+    let _ = app.update(Msg::Triple(String::new()));
+    assert_eq!(app.project.sdk, app.sdk_choice);
+    assert!(app.project.output.is_none());
+    assert!(app.project.macos_version.is_none() && !app.project.mac_hardened_runtime);
+    assert_eq!(app.project.mac_signing, MacSigningMode::Unsigned);
+    assert_eq!(app.project.scheme.as_deref(), Some("Daily"));
+}
+
+#[test]
 fn project_selection_does_not_build_or_select_a_package() {
     let mut app = App {
         sdk_choice: Some("iPhoneOS.sdk".into()),

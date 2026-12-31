@@ -17,7 +17,7 @@ if (Test-Path -LiteralPath $outputPath) {
 New-Item -ItemType Directory -Path $outputPath | Out-Null
 $project = Join-Path $PSScriptRoot 'MacOSFixtures.xcodeproj'
 $triple = "$Architecture-apple-macosx13.0"
-$targets = @('SwiftUIApp','AssetsApp','AppKitApp','MainMenu','LocalizedPackage','FrameworkApp')
+$targets = @('SwiftUIApp','AssetsApp','AppKitApp','MainMenu','LocalizedPackage','FrameworkApp','StoryboardApp')
 foreach ($target in $targets) {
     $app = Join-Path $outputPath "$target.app"
     & $cliPath build $project --scheme $target --configuration Release --triple $triple --sdk $sdkPath --mac-signing $Signing --output $app --json

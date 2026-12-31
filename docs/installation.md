@@ -10,13 +10,13 @@ Choose `x64` for 64-bit Intel or AMD processors and `arm64` for Windows on ARM64
 
 Download `SHA256SUMS` and the package from the same release. Run `Get-FileHash .\XApp-Signer-windows-x64-setup.exe` with your package name. Compare the SHA-256 checksums before opening the file.
 
-**XApp-Signer-windows-x64-setup.exe** installs the app for the current user. The default location is `%LOCALAPPDATA%\Programs\XAppStudio`. Start the GUI from the Start menu. Close the app before updating or uninstalling it. To change the installation path, uninstall the previous copy first. The uninstaller removes the distributed files, shortcuts, installed apps entry and renewals scheduled with this copy of `install.ps1`. It keeps accounts, SDKs, optional tools and personal files.
+**XApp-Signer-windows-x64-setup.exe** installs the app for the current user. The default location is `%LOCALAPPDATA%\Programs\XAppStudio`. Start the GUI from the Start menu. Close the app before updating or uninstalling it. To change the installation path, uninstall the previous copy first. The uninstaller removes the distributed files, shortcuts, installed apps entry and renewals scheduled with this copy of XAppStudio. It keeps accounts, SDKs, optional tools and personal files.
 
-XAppStudio stores user data in `%LOCALAPPDATA%\XAppSigner`. The package includes the GUI, CLI, MSVC runtime `vcruntime140.dll` for your architecture, licenses, IPA installation script, xactool and resource compiler source code. Install Apple USB drivers and system prerequisites separately.
+XAppStudio stores user data in `%LOCALAPPDATA%\XAppSigner`. The package includes the GUI, CLI, MSVC runtime `vcruntime140.dll` for your architecture, licenses, IPA installation script, xactool, xibtool and source code for both compilers. Install Apple USB drivers and system prerequisites separately.
 
 ## Linux
 
-The x86_64 and aarch64 AppImages include the GUI, CLI and renewal scripts. For the standalone CLI, use `xapp-signer-linux-x86_64` or `xapp-signer-linux-aarch64`. The GUI on X11 requires `libxkbcommon-x11.so.0`. On Ubuntu, run `sudo apt install libxkbcommon-x11-0`. Install and start `usbmuxd` for USB access.
+The x86_64 and aarch64 AppImages include the GUI, CLI, xactool and xibtool. The GUI and CLI include USB renewal. For the standalone CLI, use `xapp-signer-linux-x86_64` or `xapp-signer-linux-aarch64`. The GUI on X11 requires `libxkbcommon-x11.so.0`. On Ubuntu, run `sudo apt install libxkbcommon-x11-0`. Install and start `usbmuxd` for USB access.
 
 Run these commands from the download directory. On ARM64, replace `x86_64` with `aarch64`.
 
@@ -57,9 +57,11 @@ The preference is independent of your Apple account. The `language.txt` file in 
 
 ## Build tools
 
-Use the bundled xactool on Windows to compile catalogs offline without a Mac. To prepare the compilers and iOS SDK during interactive setup, leave the build tools option selected. This can download several GB. Setup reuses the configured SDK or follows the [XIP search, download and verification procedure](projects.md#set-up-iphoneos-27-on-windows).
+The Windows installer and Linux AppImage include both resource compilers. Use xactool for asset catalogs and xibtool for XIB files and storyboards. Both work offline. To prepare the compilers and iOS SDK during interactive setup, leave the build tools option selected. This can download several GB. Setup reuses the configured SDK or follows the [XIP search, download and verification procedure](projects.md#set-up-iphoneos-27-on-windows).
 
-Run `xapp-signer setup-ios` to repeat setup or complete a silent installation. Use `xapp-signer setup-ios --tools-only` to download just the four release packages.
+Run `xapp-signer setup-ios` to repeat setup or complete a silent installation. Use `xapp-signer setup-ios --tools-only` to install build tools without setting up an SDK. Setup uses the bundled xibtool when available. Standalone binaries download the xibtool archive if the compiler is missing.
+
+For native macOS compilation, the same release tool archives contain Clang and the Darwin linker for ARM64 and Intel targets. Prepare them with `xapp-signer setup-ios --tools-only`. Supply an authorized MacOSX.sdk, Xcode.app or Developer directory, or extract an authorized local XIP with `xapp-signer tools prepare Xcode.xip`. Select the desktop SDK with `xapp-signer tools select-macos SDK_PATH --arch universal`. The selection uses its own preference. The Swift verification requires compatible SDK modules for the requested architecture. See [SDK and toolchain management](developer-tools.md#sdks-and-toolchains).
 
 Release builds locate tools on demand. Local signing and analysis with `--plan` do not download compilers. SDK verification may require Swift before the first build. See the [.NET IPA guide](projects.md#create-a-net-ipa-on-windows-and-linux) for iOS workload installation.
 
@@ -68,9 +70,9 @@ GitHub Actions prepares four separate archives for each system and architecture.
 | Archive | Contents |
 | --- | --- |
 | `swift` | Swift 6.4.4, SwiftPM, Clang, llvm-ar and the xactool Rust binary |
-| `rust` | Cargo, rustc, aarch64-apple-ios target and Darwin linker |
+| `rust` | Cargo, rustc, aarch64-apple-ios target and Darwin linker for iOS and macOS |
 | `dotnet` | .NET 11 SDK and PowerShell |
-| `ibtool` | Rust compiler for supported storyboards and XIB files, with license and source code |
+| `xibtool` | Rust compiler for supported storyboards and XIB files, with license and source code |
 
 The first download requires access to GitHub Releases. XAppStudio checks the size and SHA-256 checksum before extraction. It stores tools in `tools` under the [Windows](#windows-x64-and-arm64) or [Linux](#linux) data directory. To use a CI artifact before publication, copy the archives from the same run into `downloads` under the data directory. To download a damaged local archive again, remove it from `downloads`.
 

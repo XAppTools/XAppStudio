@@ -2,6 +2,19 @@ use super::*;
 
 impl App {
     pub(super) fn update(&mut self, msg: Msg) -> Task<Msg> {
+        if let Msg::Developer(event) = msg {
+            return self.developer.update(event);
+        }
+        if self.wifi
+            && matches!(
+                msg,
+                Msg::Diagnostics | Msg::Pairing | Msg::Mirror | Msg::Explore | Msg::Personal
+            )
+        {
+            self.error =
+                Some("Select USB for pairing, diagnostics, files and screen controls.".into());
+            return Task::none();
+        }
         if let Msg::Update(event) = msg {
             return self.update_release(event);
         }
@@ -343,6 +356,99 @@ impl App {
                 self.analysis = None;
                 self.error = None;
             }
+            Msg::Scheme(value) if matches!(self.page, Page::Project) => {
+                self.project.scheme = (!value.is_empty()).then_some(value);
+                self.analysis = None;
+                self.error = None;
+            }
+            Msg::Triple(value) if matches!(self.page, Page::Project) => {
+                let was_app = self.project.requires_app_output();
+                let was_mac = self.project.is_macos();
+                self.project.triple = (!value.is_empty()).then_some(value);
+                if self.project.is_macos() {
+                    self.project.ios_version = None;
+                } else if was_mac {
+                    self.project.macos_version = None;
+                    self.project.mac_signing = MacSigningMode::Unsigned;
+                    self.project.mac_identity = None;
+                    self.project.mac_entitlements = None;
+                    self.project.mac_provision = None;
+                    self.project.mac_hardened_runtime = false;
+                    self.project.mac_timestamp = false;
+                }
+                if self.project.requires_app_output() != was_app
+                    || self.project.is_macos() != was_mac
+                {
+                    self.project.output = None;
+                    self.project.sdk = if !self.project.requires_app_output() {
+                        self.sdk_choice.clone()
+                    } else {
+                        None
+                    };
+                }
+                self.analysis = None;
+                self.error = None;
+            }
+            Msg::MacSigning(mode)
+                if matches!(self.page, Page::Project) && self.project.is_macos() =>
+            {
+                self.project.mac_signing = mode;
+                if mode != MacSigningMode::Identity {
+                    self.project.mac_identity = None;
+                    self.project.mac_provision = None;
+                    self.project.mac_timestamp = false;
+                }
+                if mode == MacSigningMode::Unsigned {
+                    self.project.mac_entitlements = None;
+                    self.project.mac_hardened_runtime = false;
+                }
+                self.analysis = None;
+                self.error = None;
+            }
+            Msg::MacIdentity(value)
+                if matches!(self.page, Page::Project) && self.project.is_macos() =>
+            {
+                self.project.mac_identity = (!value.is_empty()).then(|| value.into());
+                self.error = None;
+            }
+            Msg::MacEntitlements(value)
+                if matches!(self.page, Page::Project) && self.project.is_macos() =>
+            {
+                self.project.mac_entitlements = (!value.is_empty()).then(|| value.into());
+                self.error = None;
+            }
+            Msg::MacProvision(value)
+                if matches!(self.page, Page::Project) && self.project.is_macos() =>
+            {
+                self.project.mac_provision = (!value.is_empty()).then(|| value.into());
+                self.error = None;
+            }
+            Msg::MacHardenedRuntime(enabled)
+                if matches!(self.page, Page::Project) && self.project.is_macos() =>
+            {
+                self.project.mac_hardened_runtime = enabled;
+                self.error = None;
+            }
+            Msg::MacTimestamp(enabled)
+                if matches!(self.page, Page::Project) && self.project.is_macos() =>
+            {
+                self.project.mac_timestamp = enabled;
+                self.error = None;
+            }
+            Msg::AppSdk(value)
+                if matches!(self.page, Page::Project) && self.project.requires_app_output() =>
+            {
+                self.project.sdk = (!value.is_empty()).then(|| value.into());
+                self.analysis = None;
+                self.error = None;
+            }
+            Msg::AppOutput(value)
+                if matches!(self.page, Page::Project) && self.project.requires_app_output() =>
+            {
+                self.project.output = (!value.is_empty()).then(|| value.into());
+                self.analysis = None;
+                self.error = None;
+            }
             Msg::Configuration(value) if matches!(self.page, Page::Project) => {
                 self.project.configuration = (!value.is_empty()).then_some(value);
                 self.analysis = None;
@@ -350,7 +456,11 @@ impl App {
             }
             Msg::Analyze if matches!(self.page, Page::Project) => {
                 self.analysis = None;
-                self.busy(xapp_signer::tr!("Analisi dei target iOS"));
+                self.busy(if self.project.is_macos() {
+                    xapp_signer::tr!("Analisi dei target macOS")
+                } else {
+                    xapp_signer::tr!("Analisi dei target iOS")
+                });
                 return worker::start(Job::Analyze(self.project.clone()));
             }
             Msg::Analysis(result) => {
@@ -378,6 +488,13 @@ impl App {
                 self.project.ios_version = (!value.is_empty()).then_some(value);
                 self.error = None;
             }
+            Msg::MacosVersion(value)
+                if matches!(self.page, Page::Project) && self.project.is_macos() =>
+            {
+                self.project.macos_version = (!value.is_empty()).then_some(value);
+                self.analysis = None;
+                self.error = None;
+            }
             Msg::PickSdk if matches!(self.page, Page::Project) => {
                 return self.request_sdk(sdk_dialog::Next::Change);
             }
@@ -403,9 +520,13 @@ impl App {
                 self.error = None;
                 match result {
                     Ok(path) => {
-                        self.page = Page::Complete(xapp_signer::tr!(
-                            "Compilazione locale completata.\n\n{path}\n\nNessuna IPA generata. Firma e installazione non eseguite.",
-                        ))
+                        self.page = Page::Complete(if self.project.is_macos() {
+                            xapp_signer::tr!("Compilazione macOS completata.\n\n{path}",)
+                        } else {
+                            xapp_signer::tr!(
+                                "Compilazione locale completata.\n\n{path}\n\nNessuna IPA generata. Firma e installazione non eseguite.",
+                            )
+                        })
                     }
                     Err(error) => {
                         self.error = Some(error);
@@ -453,7 +574,14 @@ impl App {
             }
             Msg::Refresh if home && !self.scanning => {
                 self.scanning = true;
-                return Task::perform(worker::usb(), Msg::Usb);
+                return Task::perform(worker::usb(self.wifi), Msg::Usb);
+            }
+            Msg::Wifi(on) if home && !self.scanning && self.renewal.is_none() => {
+                self.wifi = on;
+                self.selected = None;
+                self.phones.clear();
+                self.scanning = true;
+                return Task::perform(worker::usb(on), Msg::Usb);
             }
             Msg::Usb(result) => {
                 self.scanning = false;
@@ -733,7 +861,7 @@ impl App {
                 let mut summary = out.map_or_else(
                     || {
                         xapp_signer::tr!("Installazione USB completata. Apri l’app sull’iPhone.")
-                            .to_owned()
+                            .replace("USB", if self.wifi { "Wi-Fi" } else { "USB" })
                     },
                     |p| {
                         if self.signing.method == Method::Original {

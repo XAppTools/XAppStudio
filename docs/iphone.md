@@ -4,7 +4,31 @@
 
 [Pairing and debugging](#usb-pairing-and-debugging) · [Installation problems](#if-ios-rejects-the-installation) · [Files](#browse-iphone-files) · [Screen](#mirror-your-iphone-screen-on-windows-and-linux) · [Syslog](#syslog-and-ios-diagnostics)
 
+## Wi-Fi installation
+
+Pair the iPhone over USB first. Enable Wi-Fi sync in the host device manager. Use a device service that advertises paired network devices through usbmuxd. Connect both devices to the same trusted network. On Home, select **Wi-Fi**, refresh and check the device identifier before installation.
+
+```sh
+xapp-signer devices --wifi --show-udid
+xapp-signer device --wifi --udid DEVICE_UDID --install Signed.ipa
+xapp-signer launch INSTALLED_BUNDLE_ID --wifi --udid DEVICE_UDID
+xapp-signer dev Daily/xtool.yml --sdk /path/to/iPhoneOS.sdk --wifi --udid DEVICE_UDID --launch
+```
+
+The sign, device, dev, launch and uninstall commands accept `--wifi`. They only consider the selected transport. USB remains the default. If no network device appears, check Wi-Fi sync and the device service. On hosts that expose only USB devices, use a cable. Pairing, debugging panels, file access, screen controls and scheduled renewals require USB. Launch requires developer services on the selected connection.
+
 ## USB pairing and debugging
+
+### Launch or uninstall from the CLI
+
+Use `xapp-signer devices --show-udid` to list USB identifiers. Replace the placeholders below. Use the exact installed bundle ID, including any team suffix added during signing. Omit `--udid` to select a connected device.
+
+```sh
+xapp-signer launch INSTALLED_BUNDLE_ID --udid DEVICE_UDID
+xapp-signer uninstall INSTALLED_BUNDLE_ID --udid DEVICE_UDID
+```
+
+Launch requires the same developer services as the debugger. It prints the process ID and leaves an existing process running. **Uninstall deletes the app and its local data immediately.** It checks for a user app with that ID before removal and checks the inventory again afterward.
 
 ### Pair your iPhone
 

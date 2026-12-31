@@ -33,7 +33,7 @@ impl Project {
             let target = owner.obj(id)?;
             if matches!(
                 target.get("productType").and_then(Value::as_string),
-                Some(STATIC | FRAMEWORK)
+                Some(STATIC | FRAMEWORK | DYNAMIC | BUNDLE)
             ) && remote.is_none_or(|(_, key)| key == id)
                 && scalar(target, "name")? == name
             {
@@ -49,7 +49,8 @@ impl Project {
             blockers,
         )?;
         ensure!(
-            embedded.is_empty() && (lib.dynamic_framework || lib.resources.is_empty()),
+            embedded.is_empty()
+                && (lib.dynamic_framework || lib.resource_bundle || lib.resources.is_empty()),
             crate::tr!("La libreria statica {name} deve fornire le risorse tramite il target app",)
         );
         for child in &lib.dependencies {
@@ -94,7 +95,10 @@ impl Project {
                 .unwrap_or(reference);
             if external_id == key {
                 ensure!(
-                    matches!(scalar(child, "productType")?.as_str(), STATIC | FRAMEWORK),
+                    matches!(
+                        scalar(child, "productType")?.as_str(),
+                        STATIC | FRAMEWORK | DYNAMIC | BUNDLE
+                    ),
                     crate::tr!(
                         "Il progetto esterno deve fornire una libreria statica o un framework dinamico"
                     )

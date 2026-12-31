@@ -42,6 +42,11 @@ foreach ($name in @($revisions.Keys)) {
         if ($LASTEXITCODE) { throw "Cannot resolve main in $dir" }
         $revisions[$name] = $ref
     }
+    git -C $dir cat-file -e "$ref^{commit}" 2>$null
+    if ($LASTEXITCODE) {
+        git -C $dir fetch --quiet origin $ref
+        if ($LASTEXITCODE) { throw "Cannot fetch published revision $ref for $name" }
+    }
     git -C $dir checkout --quiet --detach $ref
     if ($LASTEXITCODE) { throw "Cannot check out $name at $ref" }
     Write-Host "$name $ref"

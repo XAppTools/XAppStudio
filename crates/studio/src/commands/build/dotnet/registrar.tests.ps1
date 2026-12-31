@@ -2,7 +2,7 @@
 # Check the actual ARM64 call in the local CoreCLR launcher's setup callback.
 param(
     [Parameter(Mandatory)][string]$Ipa,
-    [string]$Objdump = $(if ($IsWindows) { "$PSScriptRoot/../../../../../../toolchain/swift/LocalApp/Programs/Swift/Toolchains/6.4.4+NoAsserts/usr/bin/llvm-objdump.exe" } else { "llvm-objdump" })
+    [string]$Objdump = $(if ($IsWindows) { "$PSScriptRoot/../../../../../../dist/windows/toolchain/swift/LocalApp/Programs/Swift/Toolchains/6.4.4+NoAsserts/usr/bin/llvm-objdump.exe" } else { "llvm-objdump" })
 )
 $ErrorActionPreference = 'Stop'
 $file = [IO.Path]::GetTempFileName()

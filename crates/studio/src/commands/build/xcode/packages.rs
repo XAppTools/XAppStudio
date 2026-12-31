@@ -35,12 +35,19 @@ enum Requirement {
     Range(String, String),
 }
 
-pub(super) fn identity(package: &Dictionary) -> Result<String> {
+pub(super) fn identity(root: &Path, package: &Dictionary) -> Result<String> {
     let location = match scalar(package, "isa")?.as_str() {
         "XCLocalSwiftPackageReference" => scalar(package, "relativePath")?,
         "XCRemoteSwiftPackageReference" => scalar(package, "repositoryURL")?,
         _ => bail!(crate::tr!("Riferimento SwiftPM non valido")),
     };
+    if location == "." && scalar(package, "isa")? == "XCLocalSwiftPackageReference" {
+        return Ok(root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .context("Missing local package name")?
+            .to_ascii_lowercase());
+    }
     let last = location
         .trim_end_matches(['/', '\\'])
         .rsplit(['/', '\\'])
@@ -114,7 +121,7 @@ impl Requirement {
 impl Dependency {
     pub fn read(root: &Path, package: &Dictionary, product: String, plugin: bool) -> Result<Self> {
         file_name(&product)?;
-        let identity = identity(package)?;
+        let identity = identity(root, package)?;
         let traits = package
             .get("traits")
             .map(|_| {
@@ -132,7 +139,7 @@ impl Dependency {
                 local(&dir, Path::new("Package.swift"))?.is_file(),
                 crate::tr!("Manifesto SwiftPM assente in {}", dir.display())
             );
-            Source::Local(dir)
+            Source::Local(if path == "." { root.to_owned() } else { dir })
         } else {
             let url = scalar(package, "repositoryURL")?;
             ensure!(
@@ -179,7 +186,7 @@ fn literal(text: &str) -> String {
 }
 
 /// A single product lets SwiftPM resolve shared transitive modules before the Xcode link.
-fn manifest(deps: &BTreeSet<Dependency>, target: &Target) -> Result<String> {
+fn manifest(deps: &BTreeSet<Dependency>, target: &Target, products_dir: &Path) -> Result<String> {
     let mut packages = BTreeMap::new();
     let mut products = vec![];
     let mut plugins = vec![];
@@ -242,6 +249,24 @@ fn manifest(deps: &BTreeSet<Dependency>, target: &Target) -> Result<String> {
         {
             flags.push(format!("-D{condition}"));
         }
+        // SwiftPM compiles the consumer in isolation. Keep the resolved
+        // Xcode import paths absolute, including the built sibling modules.
+        for (option, path) in std::iter::once(("-I", products_dir))
+            .chain(target.include_dirs.iter().map(|p| ("-I", p.as_path())))
+            .chain(target.framework_dirs.iter().map(|p| ("-F", p.as_path())))
+        {
+            flags.push(option.into());
+            flags.push(path.to_str().context("Non-UTF8 import path")?.to_owned());
+        }
+        if let Some(header) = target.headers.get("SWIFT_OBJC_BRIDGING_HEADER") {
+            flags.push("-import-objc-header".into());
+            flags.push(
+                header
+                    .to_str()
+                    .context("Non-UTF8 bridging header")?
+                    .to_owned(),
+            );
+        }
         let version = target
             .settings
             .get("SWIFT_VERSION")
@@ -264,12 +289,17 @@ fn manifest(deps: &BTreeSet<Dependency>, target: &Target) -> Result<String> {
         r#"// swift-tools-version: 6.1
 import PackageDescription
 let package = Package(
-    name: "XAppDependencyGraph", platforms: [.iOS({})],
+    name: "XAppDependencyGraph", platforms: [.{}({})],
     products: [.library(name: "XAppDependencies", type: .static, targets: [{}])],
     dependencies: [{}],
     targets: [{}]
 )
 "#,
+        if target.destination.mac() {
+            "macOS"
+        } else {
+            "iOS"
+        },
         literal(&target.minimum),
         names.join(", "),
         packages.into_values().collect::<Vec<_>>().join(",\n"),
@@ -308,9 +338,9 @@ impl Artifacts {
     }
 
     /// The bridge's Clang job contains the actual public include paths, even for custom layouts.
-    fn discover(work: &Path, bin: &Path, config: &str) -> Result<Self> {
+    fn discover(work: &Path, bin: &Path, config: &str, destination: Destination) -> Result<Self> {
         let archive = local(bin, Path::new("libXAppDependencies.a"))?;
-        verify_archive(&archive)?;
+        verify_archive(&archive, destination)?;
         let modules = bin.join("Modules");
         let mut result = Self {
             archive,
@@ -383,9 +413,16 @@ impl<'a> Cache<'a> {
         dir: &Path,
         symbols: Option<&Path>,
     ) -> Result<Option<&Artifacts>> {
-        let selected: BTreeSet<_> = std::iter::once(target)
-            .chain(deps.iter().copied().filter(|lib| lib.static_library))
-            .flat_map(|t| t.packages.iter().cloned())
+        let selected: BTreeSet<_> = target
+            .packages
+            .iter()
+            .chain(
+                deps.iter()
+                    .filter(|lib| lib.static_library)
+                    .flat_map(|lib| &lib.packages)
+                    .filter(|dep| !dep.plugin),
+            )
+            .cloned()
             .collect();
         if selected.is_empty() {
             return Ok(None);
@@ -408,20 +445,19 @@ impl<'a> Cache<'a> {
         };
         if !target.static_library {
             for path in &artifacts.dynamic {
-                compiler::embed(path, dir)?;
+                compiler::embed(path, dir, target.destination, Some(&target.minimum))?;
             }
             for bundle in &artifacts.bundles {
                 let name = bundle
                     .file_name()
                     .context(crate::tr!("Nome bundle SwiftPM non valido"))?;
-                compiler::copy_bundle(bundle, bundle, &dir.join(name))?;
+                compiler::copy_bundle(bundle, bundle, &dir.join(name), false)?;
             }
         }
         Ok(Some(artifacts))
     }
 }
 
-/// SwiftPM's swiftbuild backend on Windows cannot resolve the iphoneos destination.
 /// The native backend supports a Darwin triple and LLVM's archiver via LIBTOOL.
 fn build(
     plan: &Plan,
@@ -444,7 +480,11 @@ fn build(
     if target.has_plugins() {
         let source_root = Path::new(&target.settings["SRCROOT"]).canonicalize()?;
         let sources = root.join("PluginSources");
-        for file in &target.sources {
+        for file in target
+            .sources
+            .iter()
+            .filter(|p| project::suffix(p) == "swift")
+        {
             let path = file.canonicalize()?;
             let relative = path
                 .strip_prefix(&source_root)
@@ -469,7 +509,14 @@ fn build(
             fs::copy(file, dest)?;
         }
     }
-    fs::write(root.join("Package.swift"), manifest(selected, target)?)?;
+    fs::write(
+        root.join("Package.swift"),
+        manifest(
+            selected,
+            target,
+            root.parent().context("Missing build products directory")?,
+        )?,
+    )?;
     let mut cmd = swift_command(true)?;
 
     cmd.current_dir(root)
@@ -485,7 +532,7 @@ fn build(
             "XAppDependencies",
             "--triple",
         ])
-        .arg(format!("arm64-apple-ios{}", target.minimum));
+        .arg(target.destination.triple(&target.minimum));
     swift_plugins(&mut cmd, true)?;
     if let Some(lock) = &plan.package_lock {
         fs::copy(lock, root.join("Package.resolved"))?;
@@ -493,7 +540,7 @@ fn build(
     }
     if let Some(sdk) = sdk {
         cmd.arg("--sdk").arg(&sdk.root);
-        sdk.swift_link(&mut cmd, &target.minimum, true)?;
+        sdk.swift_link(&mut cmd, &target.minimum, true, target.destination)?;
         super::super::sdk::configure(&mut cmd, &sdk.root, true);
     } else {
         cmd.args(["-Xcc", "-nostdlibinc"]);
@@ -508,17 +555,42 @@ fn build(
     }
     run(
         &mut cmd,
-        &crate::tr!(
-            "SwiftPM / {}. Per codice Swift o framework Apple serve --sdk iPhoneOS.sdk",
-            target.name
-        ),
+        &if target.destination.mac() {
+            crate::tr!(
+                "SwiftPM / {}. Usa --sdk MacOSX.sdk e strumenti compatibili con macOS",
+                target.name
+            )
+        } else {
+            crate::tr!(
+                "SwiftPM / {}. Per codice Swift o framework Apple serve --sdk iPhoneOS.sdk",
+                target.name
+            )
+        },
     )?;
     let output = run(
         cmd.arg("--show-bin-path"),
         crate::tr!("Ricerca dei moduli SwiftPM"),
     )?;
     let bin = local(root, Path::new(output.trim()))?;
-    let mut artifacts = Artifacts::discover(root, &bin, config)?;
+    let mut artifacts = Artifacts::discover(root, &bin, config, target.destination)?;
+    if target.has_plugins() && (target.static_library || target.dynamic()) {
+        let module = &target.settings["PRODUCT_MODULE_NAME"];
+        file_name(module)?;
+        let name = format!("{module}.swiftmodule");
+        let from = local(
+            artifacts
+                .modules
+                .as_deref()
+                .context("Missing SwiftPM modules")?,
+            Path::new(&name),
+        )?;
+        let to = root
+            .parent()
+            .context("Missing build products directory")?
+            .join(name);
+        ensure!(!to.try_exists()?, "Duplicate Swift module {module}");
+        fs::copy(from, to)?;
+    }
     for item in fs::read_dir(&bin)? {
         let item = item?;
         let path = item.path();
@@ -526,7 +598,7 @@ fn build(
             "bundle" => artifacts.bundles.push(local(&bin, &path)?),
             "framework" | "dylib" => {
                 let path = local(&bin, &path)?;
-                let (binary, dynamic) = library(&path)?;
+                let (binary, dynamic) = library(&path, target.destination)?;
                 if project::suffix(&path) == "framework" {
                     artifacts.framework_dir = Some(bin.clone());
                 }
@@ -547,21 +619,24 @@ fn build(
 
 /// Inspect the product SwiftPM staged for this destination. Link static
 /// frameworks directly and copy only dynamic device libraries into Payload.
-pub(super) fn library(path: &Path) -> Result<(PathBuf, bool)> {
+pub(super) fn library(path: &Path, destination: Destination) -> Result<(PathBuf, bool)> {
     let binary = if project::suffix(path) == "framework" {
         let name = path
             .file_stem()
             .and_then(|n| n.to_str())
             .context(crate::tr!("Nome del framework SwiftPM mancante"))?;
         let binary = local(path, Path::new(name))?;
-        let mut magic = [0; 8];
-        use std::io::Read;
-        fs::File::open(&binary)?.read_exact(&mut magic)?;
-        if &magic == b"!<arch>\n" {
-            verify_archive(&binary)?;
+        let data = fs::read(&binary)?;
+        if destination.select_slice(&data)?.starts_with(b"!<arch>\n") {
+            super::super::verify_archive_bytes(&data, destination)?;
             return Ok((binary, false));
         }
-        let info = Value::from_file(local(path, Path::new("Info.plist"))?)?;
+        let info_path = if destination.mac() && !path.join("Info.plist").is_file() {
+            "Resources/Info.plist"
+        } else {
+            "Info.plist"
+        };
+        let info = Value::from_file(local(path, Path::new(info_path))?)?;
         ensure!(
             info.as_dictionary()
                 .and_then(|d| d.get("CFBundleExecutable"))
@@ -576,6 +651,6 @@ pub(super) fn library(path: &Path) -> Result<(PathBuf, bool)> {
     } else {
         path.to_owned()
     };
-    project::framework::validate(&binary)?;
+    project::framework::validate(&binary, destination)?;
     Ok((binary, true))
 }

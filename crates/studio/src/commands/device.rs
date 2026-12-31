@@ -18,6 +18,9 @@ pub struct DeviceArgs {
     #[arg(help = crate::tr!("Device UDID to target (optional, will prompt if not provided)"))]
     #[arg(short = 'u', long = "udid", value_name = "UDID")]
     pub udid: Option<String>,
+    /// Use a paired network device advertised by usbmuxd.
+    #[arg(long)]
+    pub wifi: bool,
     #[arg(help = crate::tr!("Install app at specified path to device (.ipa, .app)"))]
     #[arg(short = 'i', long = "install", value_name = "PATH")]
     pub install: Option<PathBuf>,
@@ -30,6 +33,102 @@ pub struct DeviceArgs {
     #[arg(help = crate::tr!("App identifier for the app to use for pairing record installation (optional, will prompt if not provided)"))]
     #[arg(long = "pairing-app-identifier", value_name = "IDENTIFIER")]
     pub pairing_app_identifier: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct AppArgs {
+    #[arg(help = crate::tr!("Installed app bundle ID"), value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub bundle_id: String,
+    #[arg(short = 'u', long, help = crate::tr!("Device UDID to target (optional, will prompt if not provided)"))]
+    pub udid: Option<String>,
+    /// Use a paired network device advertised by usbmuxd.
+    #[arg(long)]
+    pub wifi: bool,
+}
+
+pub async fn launch(args: AppArgs) -> Result<()> {
+    let device = select_transport(args.udid, args.wifi).await?;
+    let pid = debug::launch(device, &args.bundle_id).await?;
+    println!("{}  PID {pid}", args.bundle_id);
+    Ok(())
+}
+
+pub async fn uninstall(args: AppArgs) -> Result<()> {
+    let device = select_transport(args.udid, args.wifi).await?;
+    uninstall_from(device, &args.bundle_id).await?;
+    println!("{}", args.bundle_id);
+    Ok(())
+}
+
+pub(crate) async fn uninstall_from(device: Device, id: &str) -> Result<()> {
+    let provider = device
+        .usbmuxd_device
+        .context(crate::tr!("Dispositivo USB assente."))?
+        .to_provider(UsbmuxdAddr::default(), "XApp Signer");
+    let mut proxy = InstallationProxyClient::connect(&provider).await?;
+    remove_app(&mut proxy, id).await
+}
+
+async fn remove_app(proxy: &mut InstallationProxyClient, id: &str) -> Result<()> {
+    anyhow::ensure!(
+        proxy
+            .get_apps(Some("User"), Some(vec![id.to_owned()]))
+            .await?
+            .contains_key(id),
+        crate::tr!("User app not found: {}", id)
+    );
+    proxy.uninstall(id, None).await?;
+    anyhow::ensure!(
+        !proxy
+            .get_apps(Some("User"), Some(vec![id.to_owned()]))
+            .await?
+            .contains_key(id),
+        crate::tr!("Uninstall not confirmed: {}", id)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn uninstall_requires_exact_user_app_and_verified_removal() {
+    use serde_json::json;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    for (installed, remains) in [(false, false), (true, true), (true, false)] {
+        let (client, mut server) = tokio::io::duplex(8192);
+        let mut proxy =
+            InstallationProxyClient::new(idevice::Idevice::new(Box::new(client), "test"));
+        let fake = tokio::spawn(async move {
+            for step in 0..if installed { 3 } else { 1 } {
+                let mut bytes = vec![0; server.read_u32().await.unwrap() as usize];
+                server.read_exact(&mut bytes).await.unwrap();
+                let req: serde_json::Value = plist::from_bytes(&bytes).unwrap();
+                let response = if step == 1 {
+                    assert_eq!(req["Command"], "Uninstall");
+                    assert_eq!(req["ApplicationIdentifier"], "org.example.app");
+                    json!({"Status": "Complete"})
+                } else {
+                    assert_eq!(req["Command"], "Lookup");
+                    assert_eq!(req["ClientOptions"]["ApplicationType"], "User");
+                    let mut apps = json!({"org.example.app.widget": {}});
+                    if (step == 0 && installed) || remains {
+                        apps["org.example.app"] = json!({});
+                    }
+                    json!({"LookupResult": apps})
+                };
+                bytes.clear();
+                plist::to_writer_xml(&mut bytes, &response).unwrap();
+                server.write_u32(bytes.len() as u32).await.unwrap();
+                server.write_all(&bytes).await.unwrap();
+            }
+        });
+        let result = remove_app(&mut proxy, "org.example.app").await;
+        fake.await.unwrap();
+        if installed && !remains {
+            result.unwrap();
+        } else {
+            assert!(result.unwrap_err().to_string().contains("org.example.app"));
+        }
+    }
 }
 
 pub(super) fn install_error(error: crate::Error) -> anyhow::Error {
@@ -70,17 +169,17 @@ fn installation_preserves_device_error_and_adds_relevant_hint() {
 }
 
 pub async fn execute(args: DeviceArgs) -> Result<()> {
-    let device = select_device(args.udid).await?;
+    let device = select_transport(args.udid, args.wifi).await?;
 
     if let Some(app_path) = args.install {
-        let mut app_path = app_path;
-
-        if !app_path.is_dir() {
-            app_path = Package::new(app_path)?
-                .get_package_bundle()?
-                .bundle_dir()
-                .clone();
-        }
+        let package = (!app_path.is_dir())
+            .then(|| Package::new(app_path.clone()))
+            .transpose()?;
+        let _stage = package.as_ref().map(super::entitlements::Stage);
+        let app_path = match &package {
+            Some(pkg) => pkg.get_package_bundle()?.bundle_dir().clone(),
+            None => app_path,
+        };
 
         log::info!(
             "{}",
@@ -118,8 +217,10 @@ pub async fn execute(args: DeviceArgs) -> Result<()> {
     Ok(())
 }
 
-/// Keep network devices out of both device pickers.
 pub async fn usb_devices() -> Result<Vec<idevice::usbmuxd::UsbmuxdDevice>> {
+    devices(false).await
+}
+pub async fn devices(wifi: bool) -> Result<Vec<idevice::usbmuxd::UsbmuxdDevice>> {
     let service = if cfg!(windows) {
         crate::tr!("Verifica che Apple Devices sia installato e attivo.")
     } else {
@@ -127,14 +228,41 @@ pub async fn usb_devices() -> Result<Vec<idevice::usbmuxd::UsbmuxdDevice>> {
     };
     let mut muxer = UsbmuxdConnection::default().await.context(service)?;
     let mut devices = muxer.get_devices().await.context(service)?;
-    devices.retain(|d| matches!(d.connection_type, idevice::usbmuxd::Connection::Usb));
+    devices.retain(|d| matches_transport(&d.connection_type, wifi));
     Ok(devices)
 }
 
 pub async fn select_device(device_udid: Option<String>) -> Result<Device> {
-    let mut devices = usb_devices().await?;
+    select_transport(device_udid, false).await
+}
+
+fn matches_transport(c: &idevice::usbmuxd::Connection, wifi: bool) -> bool {
+    use idevice::usbmuxd::Connection::*;
+    matches!((c, wifi), (Usb, false) | (Network(_), true))
+}
+
+#[test]
+fn transport_is_explicit() {
+    use idevice::usbmuxd::Connection::*;
+    let network = Network(std::net::Ipv4Addr::LOCALHOST.into());
+    assert!(matches_transport(&network, true) && !matches_transport(&network, false));
+    assert!(matches_transport(&Usb, false) && !matches_transport(&Usb, true));
+    assert!(!matches_transport(&Unknown("other".into()), true));
+}
+pub async fn select_transport(device_udid: Option<String>, wifi: bool) -> Result<Device> {
+    let mut devices = devices(wifi).await?;
+    anyhow::ensure!(
+        !wifi || !devices.is_empty(),
+        "No network devices. Pair over USB and enable Wi-Fi sync first."
+    );
     if let Some(id) = device_udid {
         devices.retain(|d| id.eq_ignore_ascii_case(&d.udid));
+        if wifi {
+            anyhow::ensure!(
+                devices.len() == 1,
+                "Expected one paired Wi-Fi device matching --udid"
+            );
+        }
         anyhow::ensure!(devices.len() <= 1, crate::tr!("Ambiguous USB identifier"));
     }
     if devices.len() == 1 {

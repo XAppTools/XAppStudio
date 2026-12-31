@@ -158,7 +158,6 @@ pub(super) fn prepare_release() -> Result<()> {
         ("swift", &["swift", "swiftc", "clang", "llvm-ar"][..]),
         ("rust", &["rust/bin/rustc", "rust/bin/cargo"]),
         ("dotnet", &["dotnet/dotnet", "pwsh/pwsh"]),
-        ("ibtool", &["ibtool/xapp-ibtool"]),
     ] {
         eprintln!("XAppStudio · {group}");
         for file in files {
@@ -169,7 +168,14 @@ pub(super) fn prepare_release() -> Result<()> {
             }
         }
     }
-    let compiler = managed("swift", "assetkit/xactool")?;
+    // Standalone release binaries can run without the installer toolchain.
+    if portable_tool("xibtool/xibtool").is_none() {
+        managed("xibtool", "xibtool/xibtool")?;
+    }
+    let compiler = match portable_tool("assetkit/xactool") {
+        Some(path) => path,
+        None => managed("swift", "assetkit/xactool")?,
+    };
     run(
         Command::new(compiler).args(["--version", "--output-format", "human-readable-text"]),
         "xactool",
@@ -187,6 +193,11 @@ pub(super) fn system(name: &str) -> Option<PathBuf> {
 
 pub(super) fn llvm(key: &str, name: &str) -> Result<PathBuf> {
     let relative = format!("{SWIFT_BIN}/{name}");
+    if env::var_os(key).is_none()
+        && let Some(path) = super::developer::selected(name)?
+    {
+        return Ok(path);
+    }
     if let Some(path) = env::var_os(key)
         .map(PathBuf::from)
         .or_else(|| portable_tool(&relative))
@@ -291,6 +302,9 @@ pub(super) fn rust_env(cmd: &mut Command) -> Result<()> {
 }
 
 pub(super) fn swift_path(exe: &str) -> Result<Option<PathBuf>> {
+    if let Some(path) = super::developer::selected(exe)? {
+        return Ok(Some(path));
+    }
     let name = format!("{SWIFT_BIN}/{exe}");
     let path = portable_tool(&name);
     if path.is_none() && MANAGED && system(exe).is_none() {

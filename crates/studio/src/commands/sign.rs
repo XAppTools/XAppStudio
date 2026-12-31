@@ -9,7 +9,7 @@ use crate::{CertificateIdentity, MobileProvision};
 use crate::{
     commands::{
         account::{get_authenticated_account, teams, terminal_team},
-        device::{install_error, select_device},
+        device::{install_error, select_transport},
     },
     get_data_path,
 };
@@ -34,6 +34,8 @@ pub struct SignArgs {
     #[arg(skip)]
     pub confirmed_email: Option<String>,
     #[arg(skip)]
+    pub team_id: Option<String>,
+    #[arg(skip)]
     pub renewal_team: Option<String>,
     #[arg(help = crate::tr!("Path to the app bundle or package to sign (.app or .ipa)"))]
     #[arg(long, short, value_name = "PACKAGE")]
@@ -54,6 +56,8 @@ pub struct SignArgs {
     #[arg(help = crate::tr!("Use Apple ID credentials for signing"))]
     #[arg(long = "apple-id")]
     pub apple_id: bool,
+    #[command(flatten)]
+    pub connect: super::connect::KeyOptions,
     #[arg(help = crate::tr!("Provisioning profile to embed (repeat for each extension)"))]
     #[arg(long = "provision", value_name = "PROVISION")]
     pub provisioning_files: Vec<PathBuf>,
@@ -76,9 +80,13 @@ pub struct SignArgs {
     #[arg(help = crate::tr!("Register device and install after signing"))]
     #[arg(long)]
     pub register_and_install: bool,
+    #[arg(skip)]
+    pub launch: bool,
     #[arg(help = crate::tr!("Device UDID to register and install to (will prompt if not provided)"))]
     #[arg(long, value_name = "UDID")]
     pub udid: Option<String>,
+    #[arg(long)]
+    pub wifi: bool,
     #[arg(help = crate::tr!("Output path for signed .ipa (only for .ipa input)"))]
     #[arg(long, short, value_name = "OUTPUT")]
     pub output: Option<PathBuf>,
@@ -124,11 +132,27 @@ pub async fn execute(args: SignArgs) -> Result<()> {
 
 /// Both front ends use the same registration, signing and verification order.
 pub async fn run(
-    args: SignArgs,
+    mut args: SignArgs,
     choose: impl FnOnce(Vec<String>) -> Result<usize>,
     report: impl Fn(Phase) + Clone + Send + 'static,
 ) -> Result<Option<super::entitlements::Rights>> {
     report(Phase::Reading);
+    let api = args.connect.api_key.is_some();
+    if api {
+        anyhow::ensure!(
+            !args.apple_id
+                && args.p12.is_none()
+                && args.provisioning_files.is_empty()
+                && args.bundle_identifier.is_none()
+                && !args.no_modify,
+            "Use --api-key with original bundle IDs, without --apple-id or --provision"
+        );
+        anyhow::ensure!(
+            args.register_and_install || args.udid.as_deref().is_some_and(|s| !s.trim().is_empty()),
+            "Supply a device with --udid"
+        );
+        args.preserve_capabilities = true;
+    }
     anyhow::ensure!(
         !args.preserve_capabilities || args.tweaks.as_ref().is_none_or(Vec::is_empty),
         crate::tr!("I tweak non sono compatibili con la conservazione dei permessi.")
@@ -154,7 +178,7 @@ pub async fn run(
     if !args.package.is_dir()
         && !args.apple_id
         && args.output.is_none()
-        && !(args.register_and_install && args.reviewed_digest.is_some())
+        && !(args.register_and_install && (api || args.reviewed_digest.is_some()))
     {
         return Err(anyhow::anyhow!(crate::tr!(
             "-o/--output is required when signing an .ipa without --apple-id (ad-hoc mode)."
@@ -181,6 +205,7 @@ pub async fn run(
     anyhow::ensure!(
         !args.preserve_capabilities
             || args.apple_id
+            || api
             || (local && !args.provisioning_files.is_empty()),
         crate::tr!("Use --apple-id or --pem with one --provision per app and extension")
     );
@@ -231,7 +256,7 @@ pub async fn run(
     let original = if args.preserve_capabilities {
         let expected = super::entitlements::read(&bundle, false, false)?;
         anyhow::ensure!(
-            args.apple_id || args.provisioning_files.len() == expected.len(),
+            api || args.apple_id || args.provisioning_files.len() == expected.len(),
             crate::tr!("Expected one profile per bundle ({})", expected.len())
         );
         Some(expected)
@@ -239,7 +264,7 @@ pub async fn run(
         None
     };
     let device = if args.register_and_install {
-        Some(select_device(args.udid).await?)
+        Some(select_transport(args.udid.clone(), args.wifi).await?)
     } else {
         None
     };
@@ -253,15 +278,43 @@ pub async fn run(
         let identity = CertificateIdentity::from_pkcs12(&data, &p12.password)?;
         options.mode = SignerMode::Pem;
         (Signer::new(Some(identity), options), None)
+    } else if api {
+        report(Phase::Certificate);
+        let udid = device
+            .as_ref()
+            .map(|d| d.udid.as_str())
+            .or(args.udid.as_deref())
+            .ok_or_else(|| anyhow::anyhow!("Missing UDID"))?;
+        let bundles = original
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("Missing original app identifiers"))?
+            .into_bundle_ids();
+        let (identity, profiles) = args
+            .connect
+            .signing_material(
+                args.pem_files,
+                udid,
+                device.as_ref().map(|d| d.name.as_str()),
+                bundles,
+            )
+            .await?;
+        options.mode = SignerMode::Pem;
+        let mut signer = Signer::new(Some(identity), options);
+        signer.provisioning_files = profiles;
+        (signer, None)
     } else if let Some(pem_files) = args.pem_files {
         let cert_identity = CertificateIdentity::new_with_paths(Some(pem_files)).await?;
-
         options.mode = SignerMode::Pem;
         (Signer::new(Some(cert_identity), options), None)
     } else if args.apple_id {
         report(Phase::Account);
         let session = get_authenticated_account(args.confirmed_email.as_deref()).await?;
-        let team_id = teams(&session, choose).await?;
+        let team_id = if let Some(id) = args.team_id {
+            super::account::verify_team(&session, &id).await?;
+            id
+        } else {
+            teams(&session, choose).await?
+        };
         anyhow::ensure!(
             args.renewal_team
                 .as_ref()
@@ -308,7 +361,14 @@ pub async fn run(
             .await?;
 
         if let Some(ref dev) = device {
-            log::info!("{}", crate::tr!("Registering USB device"));
+            log::info!(
+                "{}",
+                if args.wifi {
+                    "Registering Wi-Fi device"
+                } else {
+                    crate::tr!("Registering USB device")
+                }
+            );
             session
                 .qh_ensure_device(&team_id, &dev.name, &dev.udid)
                 .await?;
@@ -357,6 +417,14 @@ pub async fn run(
             .map_err(install_error)?;
 
         log::info!("{}", crate::tr!("Installation complete!"));
+        if args.launch {
+            use crate::PlistInfoTrait;
+            let bundle_id = bundle
+                .get_bundle_identifier()
+                .ok_or_else(|| anyhow::anyhow!(crate::tr!("Missing bundle ID")))?;
+            let pid = super::device::debug::launch(dev, &bundle_id).await?;
+            println!("{bundle_id}  PID {pid}");
+        }
     }
     if let Some(pkg) = &package {
         if let Some(output_path) = args.output {

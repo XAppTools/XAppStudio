@@ -1,5 +1,6 @@
 use super::*;
 use iced::widget::column;
+use std::path::Path;
 
 impl App {
     fn sdk_picker(&self) -> El<'_> {
@@ -113,6 +114,7 @@ impl App {
         iced::widget::stack![self.primary_view(), iced::widget::opaque(shade)].into()
     }
     pub(super) fn project_view(&self) -> El<'_> {
+        use crate::build::MacSigningMode;
         let mut form = column![
             heading(tr!("Compila progetto")),
             row![
@@ -159,22 +161,156 @@ impl App {
                     ]
                     .spacing(12),
                 );
+                form = form.push(
+                    row![
+                        labeled_input(
+                            "Xcode scheme",
+                            text_input(
+                                tr!("Dal progetto"),
+                                self.project.scheme.as_deref().unwrap_or_default()
+                            )
+                            .on_input(Msg::Scheme)
+                        ),
+                        labeled_input(
+                            "Target triple",
+                            text_input(
+                                "arm64-apple-ios / universal-apple-macosx13.0",
+                                self.project.triple.as_deref().unwrap_or_default()
+                            )
+                            .on_input(Msg::Triple)
+                        )
+                    ]
+                    .spacing(12),
+                );
+                let base_triples = [
+                    "arm64-apple-ios",
+                    "arm64-apple-ios-simulator",
+                    "x86_64-apple-ios-simulator",
+                    "arm64-apple-macosx",
+                    "x86_64-apple-macosx",
+                    "universal-apple-macosx",
+                ];
+                let selected = self
+                    .project
+                    .triple
+                    .as_deref()
+                    .and_then(|triple| base_triples.iter().find(|value| triple == **value))
+                    .copied();
+                form = form.push(
+                    row![
+                        text(tr!("Destinazione Apple")),
+                        pick_list(base_triples, selected, |triple| Msg::Triple(
+                            triple.to_owned()
+                        ))
+                        .width(Fill)
+                    ]
+                    .spacing(12)
+                    .align_y(Center),
+                );
             } else if let Some(component) = self.project.component {
                 form = form.push(text(component.to_string()).font(bold()));
             }
-            form = form.push(labeled_input(
-                tr!("Versione minima iOS · iPhone ARM64"),
-                text_input(
-                    if xcode {
-                        tr!("Dal progetto")
-                    } else {
-                        tr!("Versione minima iOS")
-                    },
-                    self.project.ios_version.as_deref().unwrap_or_default(),
-                )
-                .on_input(Msg::IosVersion),
-            ));
-            form = form.push(self.sdk_picker());
+            if !self.project.is_macos() {
+                form = form.push(labeled_input(
+                    tr!("Versione minima iOS · iPhone ARM64"),
+                    text_input(
+                        if xcode {
+                            tr!("Dal progetto")
+                        } else {
+                            tr!("Versione minima iOS")
+                        },
+                        self.project.ios_version.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(Msg::IosVersion),
+                ));
+            } else {
+                form = form.push(labeled_input(
+                    tr!("Versione minima macOS"),
+                    text_input(
+                        tr!("Dal progetto"),
+                        self.project.macos_version.as_deref().unwrap_or_default(),
+                    )
+                    .on_input(Msg::MacosVersion),
+                ));
+            }
+            if self.project.requires_app_output() {
+                form = form
+                    .push(labeled_input(
+                        "SDK",
+                        text_input(
+                            "iPhoneSimulator.sdk / MacOSX.sdk",
+                            self.project
+                                .sdk
+                                .as_deref()
+                                .and_then(|p| p.to_str())
+                                .unwrap_or_default(),
+                        )
+                        .on_input(Msg::AppSdk),
+                    ))
+                    .push(labeled_input(
+                        "Output",
+                        text_input(
+                            if self.project.is_macos() {
+                                "Example.app / Example.zip / libExample.a"
+                            } else {
+                                "Example.app"
+                            },
+                            self.project
+                                .output
+                                .as_deref()
+                                .and_then(|p| p.to_str())
+                                .unwrap_or_default(),
+                        )
+                        .on_input(Msg::AppOutput),
+                    ));
+            } else {
+                form = form.push(self.sdk_picker());
+            }
+            if self.project.is_macos() {
+                form = form.push(
+                    row![
+                        text(tr!("Firma")),
+                        selection(
+                            &[
+                                MacSigningMode::Unsigned,
+                                MacSigningMode::AdHoc,
+                                MacSigningMode::Identity
+                            ],
+                            Some(self.project.mac_signing),
+                            Msg::MacSigning
+                        )
+                        .width(Fill)
+                    ]
+                    .spacing(12)
+                    .align_y(Center),
+                );
+                if self.project.mac_signing != MacSigningMode::Unsigned {
+                    form = form
+                        .push(labeled_input(
+                            tr!("Entitlement macOS"),
+                            text_input(
+                                "Entitlements.plist",
+                                self.project
+                                    .mac_entitlements
+                                    .as_deref()
+                                    .and_then(Path::to_str)
+                                    .unwrap_or_default(),
+                            )
+                            .on_input(Msg::MacEntitlements),
+                        ))
+                        .push(
+                            checkbox(self.project.mac_hardened_runtime)
+                                .label(tr!("Runtime rinforzato"))
+                                .on_toggle(Msg::MacHardenedRuntime),
+                        );
+                }
+                if self.project.mac_signing == MacSigningMode::Identity {
+                    form = form.push(labeled_input(tr!("Identità PKCS#12"), text_input("Identity.p12", self.project.mac_identity.as_deref().and_then(Path::to_str).unwrap_or_default()).on_input(Msg::MacIdentity)))
+                        .push(hint(tr!("Imposta XAPP_MAC_P12_PASSWORD prima di avviare XAppStudio per un'identità protetta.")))
+                        .push(labeled_input(tr!("Profilo macOS"), text_input("App.provisionprofile", self.project.mac_provision.as_deref().and_then(Path::to_str).unwrap_or_default()).on_input(Msg::MacProvision)))
+                        .push(checkbox(self.project.mac_timestamp).label(tr!("Marca temporale sicura")).on_toggle(Msg::MacTimestamp));
+                }
+            }
             if xcode {
                 form = form.push(
                     row![
@@ -210,7 +346,7 @@ impl App {
                 form = form
                     .push(self.sdk_picker())
                     .push(hint(tr!("Servono Swift e i pacchetti NuGet locali. Per una ricetta personalizzata apri xapp.json.")))
-                    .push(hint(tr!("Per compilare lo storyboard di avvio, esegui setup-ibtool.ps1 o imposta XAPP_IBTOOL.")));
+                    .push(hint(tr!("Per compilare lo storyboard di avvio, esegui setup-xibtool.ps1 o imposta XAPP_IBTOOL.")));
             } else {
                 form = form
                     .push(

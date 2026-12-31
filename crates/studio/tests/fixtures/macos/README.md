@@ -12,7 +12,7 @@ dependencies. The SwiftPM package lives in this directory.
 | MainMenu | NSApplicationMain loads the XIB and connects the delegate and Quit action. |
 | LocalizedPackage | The SwiftPM product links. English and Italian resources load. |
 | FrameworkApp | The embedded Swift framework loads. |
-| StoryboardApp | An Apple-built storyboard opens its window and connects its view controller and application delegate. |
+| StoryboardApp | The compiled storyboard opens its window and connects its view controller and application delegate. |
 
 The same fixtures can exercise ARM64, Intel and universal builds. Use a
 compatible authorized MacOSX.sdk and the host Swift, Clang and LLVM tools.
@@ -30,7 +30,7 @@ xapp-signer build crates/studio/tests/fixtures/macos/MacOSFixtures.xcodeproj --s
 ```
 
 Use `-Architecture x86_64` or `-Architecture universal` to build the
-six cross-build fixtures for another destination. Use `-Signing ad-hoc`
+seven cross-build fixtures for another destination. Use `-Signing ad-hoc`
 for the signed build set. FrameworkApp exercises nested code signing with
 its embedded SupportKit.framework. The helper stops on the first failure.
 Retain the JSON reports for each architecture.
@@ -96,8 +96,8 @@ the local and Apple builds. It does not assert binary byte equality.
 
 The separate StoryboardApp scheme uses three AppKit scenes. It loads the
 application, window controller and view controller through NSApplicationMain.
-The local AppKit storyboard compiler still requires the scene and index
-formats. The default cross-build helper excludes this scheme.
+The local AppKit compiler writes the scene NIBs and index.
+The default cross-build helper includes this scheme.
 
 Run the following command on a Mac to capture the compiled resources from
 Xcode and launch the Apple-built app. Use a new reference directory.

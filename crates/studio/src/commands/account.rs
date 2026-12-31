@@ -24,6 +24,11 @@ pub enum AccountCommands {
     Logout,
     #[command(about = crate::tr!("List all saved accounts"))]
     List,
+    /// List developer teams for the selected Apple ID without a selection prompt.
+    Teams {
+        #[arg(long)]
+        json: bool,
+    },
     #[command(about = crate::tr!("Switch to a different account"))]
     Switch(SwitchArgs),
     #[command(about = crate::tr!("List certificates for a team"))]
@@ -98,6 +103,22 @@ pub async fn execute(args: AccountArgs) -> Result<()> {
         AccountCommands::Login(login_args) => login(login_args, LoginMode::Save).await,
         AccountCommands::Logout => logout().await,
         AccountCommands::List => list_accounts().await,
+        AccountCommands::Teams { json } => {
+            let rows = list_teams(None).await?;
+            if json {
+                println!("{}", serde_json::to_string(&rows)?)
+            } else {
+                for team in rows {
+                    let kind = if team.personal {
+                        "Personal Team"
+                    } else {
+                        &team.kind
+                    };
+                    println!("{}  {}  {}  {}", team.id, team.name, kind, team.status);
+                }
+            }
+            Ok(())
+        }
         AccountCommands::Switch(switch_args) => switch_account(switch_args).await,
         AccountCommands::Certificates(cert_args) => certificates(cert_args).await,
         AccountCommands::Devices(device_args) => devices(device_args).await,
@@ -475,6 +496,18 @@ pub async fn logout() -> Result<()> {
     Ok(())
 }
 
+pub(crate) async fn verify_team(session: &DeveloperSession, id: &str) -> Result<()> {
+    anyhow::ensure!(
+        session
+            .signing_teams()
+            .await?
+            .iter()
+            .any(|team| team.team_id == id),
+        crate::tr!("Invalid team selection")
+    );
+    Ok(())
+}
+
 async fn session_for_team(team_id: Option<String>) -> Result<(DeveloperSession, String)> {
     let session = get_authenticated_account(None).await?;
     let team_id = match team_id {
@@ -531,6 +564,31 @@ pub async fn app_ids(args: AppIdsArgs) -> Result<()> {
     log::info!("{:#?}", p);
 
     Ok(())
+}
+
+#[derive(serde::Serialize)]
+pub struct DeveloperTeam {
+    id: String,
+    name: String,
+    personal: bool,
+    kind: String,
+    status: String,
+}
+
+pub async fn list_teams(email: Option<&str>) -> Result<Vec<DeveloperTeam>> {
+    let session = get_authenticated_account(email).await?;
+    Ok(session
+        .signing_teams()
+        .await?
+        .iter()
+        .map(|t| DeveloperTeam {
+            id: t.team_id.clone(),
+            name: t.name.clone(),
+            personal: t.is_personal(),
+            kind: t._type.clone(),
+            status: t.status.clone(),
+        })
+        .collect())
 }
 
 async fn list_accounts() -> Result<()> {

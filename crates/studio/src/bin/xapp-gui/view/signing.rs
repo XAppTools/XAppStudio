@@ -181,6 +181,7 @@ impl App {
             heading(match (install, original) {
                 (true, true) => tr!("Installa senza modifiche"),
                 (false, true) => tr!("Copia IPA"),
+                (true, false) if self.wifi => "Firma e installa via Wi-Fi",
                 (true, false) => tr!("Firma e installa via USB"),
                 _ => tr!("Firma ed esporta"),
             }),
@@ -195,7 +196,10 @@ impl App {
         if let Some(path) = out {
             form = form.push(review_item(tr!("Destinazione"), path.to_string_lossy()));
         } else if let Some(phone) = &self.selected {
-            form = form.push(review_item(tr!("Dispositivo"), phone.to_string()));
+            form = form.push(review_item(
+                tr!("Dispositivo"),
+                format!("{} · {phone}", if self.wifi { "Wi-Fi" } else { "USB" }),
+            ));
         }
         if let Some(target) = &self.renewal {
             form = form.push(

@@ -18,7 +18,47 @@ pub(in crate::commands::build::xcode) fn make_target(
     blockers: &mut Vec<String>,
 ) -> Result<Target> {
     let extension = product_type == EXT;
+    let xpc_service = product_type == XPC;
     let static_library = product_type == STATIC;
+    let dynamic_library = product_type == DYNAMIC;
+    let resource_bundle = product_type == BUNDLE;
+    let (destination, version) = args.destination()?;
+    ensure!(
+        !(dynamic_library || resource_bundle || xpc_service) || destination.mac(),
+        "{name}: product type {product_type} requires macOS"
+    );
+    settings.insert("CURRENT_ARCH".into(), destination.arch().into());
+    settings.insert("PLATFORM_NAME".into(), destination.sdk().into());
+    if destination.mac() {
+        settings
+            .entry("ARCHS_STANDARD".into())
+            .or_insert_with(|| "arm64 x86_64".into());
+        settings
+            .entry("ARCHS_STANDARD_64_BIT".into())
+            .or_insert_with(|| "arm64 x86_64".into());
+        let platform = resolve(&settings, "SUPPORTED_PLATFORMS", "macosx")?;
+        ensure!(
+            words(&platform)?.iter().any(|p| p == "macosx"),
+            "{name}: SUPPORTED_PLATFORMS excludes macosx"
+        );
+        for key in ["ARCHS", "VALID_ARCHS"] {
+            let architectures = resolve(&settings, key, "$(ARCHS_STANDARD)")?;
+            ensure!(
+                words(&architectures)?
+                    .iter()
+                    .any(|a| a == destination.arch()),
+                "{name}: {key} excludes {}",
+                destination.arch()
+            );
+        }
+        let excluded = resolve(&settings, "EXCLUDED_ARCHS", "")?;
+        ensure!(
+            !words(&excluded)?.iter().any(|a| a == destination.arch()),
+            "{name}: EXCLUDED_ARCHS excludes {}",
+            destination.arch()
+        );
+    }
+    settings.insert("ARCHS".into(), destination.arch().into());
     settings.insert("TARGET_NAME".into(), name.clone());
     settings.insert("CONFIGURATION".into(), config.to_owned());
     for k in ["SRCROOT", "PROJECT_DIR", "SOURCE_ROOT"] {
@@ -27,27 +67,58 @@ pub(in crate::commands::build::xcode) fn make_target(
     let product = resolve(&settings, "PRODUCT_NAME", &name)?;
     file_name(&product)?;
     settings.insert("PRODUCT_NAME".into(), product.clone());
-    settings.insert("EXECUTABLE_NAME".into(), product.clone());
     settings.insert(
-        "PRODUCT_MODULE_NAME".into(),
-        product.replace([' ', '-'], "_"),
+        "EXECUTABLE_NAME".into(),
+        if dynamic_library {
+            format!("lib{product}.dylib")
+        } else {
+            product.clone()
+        },
     );
+    let module = resolve(
+        &settings,
+        "PRODUCT_MODULE_NAME",
+        &product.replace([' ', '-'], "_"),
+    )?;
+    file_name(&module)?;
+    settings.insert("PRODUCT_MODULE_NAME".into(), module);
     settings.insert("DEVELOPMENT_LANGUAGE".into(), region.into());
-    let minimum = match &args.ios_version {
-        Some(v) => v.clone(),
-        None => resolve(&settings, "IPHONEOS_DEPLOYMENT_TARGET", "")?,
+    let minimum = match version {
+        Some(v) => v.to_owned(),
+        None => resolve(&settings, destination.deployment(), "")?,
     };
     crate::commands::build::sdk::version(&minimum).with_context(|| {
         crate::tr!("Specifica IPHONEOS_DEPLOYMENT_TARGET o --ios-version per {name}",)
     })?;
-    settings.insert("IPHONEOS_DEPLOYMENT_TARGET".into(), minimum.clone());
-    ensure!(
-        settings
-            .get("SDKROOT")
-            .is_none_or(|v| v.starts_with("iphoneos")),
-        crate::tr!("{name} non è un target iPhoneOS",)
-    );
-    let (bundle_id, info, entitlements) = if static_library {
+    if destination == Destination::ArmMac {
+        ensure!(
+            crate::commands::build::sdk::version(&minimum)?
+                >= crate::commands::build::sdk::version("11.0")?,
+            "{name}: ARM64 macOS requires deployment target 11.0 or later"
+        );
+    }
+    settings.insert(destination.deployment().into(), minimum.clone());
+    if destination.mac() {
+        let selected = args.device_sdk_path();
+        ensure!(
+            settings.get("SDKROOT").is_none_or(|value| value.is_empty()
+                || value.starts_with("macosx")
+                || selected.as_ref().is_some_and(|sdk| Path::new(value) == sdk)),
+            "{name}: SDKROOT does not select macOS"
+        );
+        let root = selected
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|| destination.sdk().into());
+        settings.insert("SDKROOT".into(), root);
+    } else {
+        ensure!(
+            settings
+                .get("SDKROOT")
+                .is_none_or(|v| v.starts_with("iphoneos") || v.starts_with(destination.sdk())),
+            crate::tr!("{name} non è un target iPhoneOS",)
+        );
+    }
+    let (bundle_id, info, entitlements) = if static_library || dynamic_library {
         (String::new(), Dictionary::new(), Dictionary::new())
     } else {
         let bundle_id = resolve(&settings, "PRODUCT_BUNDLE_IDENTIFIER", "")?;
@@ -105,6 +176,9 @@ pub(in crate::commands::build::xcode) fn make_target(
                     key,
                     "UILaunchScreen_Generation" | "UIApplicationSceneManifest_Generation"
                 ) {
+                    if destination.mac() {
+                        continue;
+                    }
                     if key == "UILaunchScreen_Generation"
                         && (info.contains_key("UILaunchStoryboardName")
                             || settings.contains_key("INFOPLIST_KEY_UILaunchStoryboardName"))
@@ -140,15 +214,24 @@ pub(in crate::commands::build::xcode) fn make_target(
             ("CFBundleExecutable", product.as_str()),
             (
                 "CFBundlePackageType",
-                if extension {
+                if extension || xpc_service {
                     "XPC!"
                 } else if product_type == FRAMEWORK {
                     "FMWK"
+                } else if resource_bundle {
+                    "BNDL"
                 } else {
                     "APPL"
                 },
             ),
-            ("MinimumOSVersion", minimum.as_str()),
+            (
+                if destination.mac() {
+                    "LSMinimumSystemVersion"
+                } else {
+                    "MinimumOSVersion"
+                },
+                minimum.as_str(),
+            ),
             ("CFBundleInfoDictionaryVersion", "6.0"),
         ] {
             info.insert(k.into(), v.into());
@@ -166,18 +249,26 @@ pub(in crate::commands::build::xcode) fn make_target(
         }
         info.insert(
             "CFBundleSupportedPlatforms".into(),
-            Value::Array(vec!["iPhoneOS".into()]),
+            Value::Array(vec![Value::from(if destination.mac() {
+                "MacOSX"
+            } else if destination.simulator() {
+                "iPhoneSimulator"
+            } else {
+                "iPhoneOS"
+            })]),
         );
-        let mut families = Vec::new();
-        for v in resolve(&settings, "TARGETED_DEVICE_FAMILY", "1")?.split(',') {
-            let n = v.trim().parse::<u64>()?;
-            ensure!(
-                matches!(n, 1 | 2),
-                crate::tr!("Famiglia di dispositivi non supportata")
-            );
-            families.push(Value::Integer(n.into()));
+        if !destination.mac() {
+            let mut families = Vec::new();
+            for v in resolve(&settings, "TARGETED_DEVICE_FAMILY", "1")?.split(',') {
+                let n = v.trim().parse::<u64>()?;
+                ensure!(
+                    matches!(n, 1 | 2),
+                    crate::tr!("Famiglia di dispositivi non supportata")
+                );
+                families.push(Value::Integer(n.into()));
+            }
+            info.insert("UIDeviceFamily".into(), Value::Array(families));
         }
-        info.insert("UIDeviceFamily".into(), Value::Array(families));
         if extension {
             ensure!(
                 info.get("NSExtension")
@@ -207,12 +298,26 @@ pub(in crate::commands::build::xcode) fn make_target(
                 "{name}: HealthKit senza descrizione di lettura o scrittura in Info.plist",
             ));
         }
+        if destination.mac() {
+            info.remove("UIDeviceFamily");
+            info.remove("MinimumOSVersion");
+        }
+        if resource_bundle {
+            ensure!(
+                entitlements.is_empty(),
+                "{name}: resource-only bundles cannot request executable entitlements"
+            );
+            info.remove("CFBundleExecutable");
+        }
         (bundle_id, info, entitlements)
     };
     Ok(Target {
         static_library,
         dynamic_framework: product_type == FRAMEWORK,
+        dynamic_library,
+        resource_bundle,
         embedded_targets: BTreeSet::new(),
+        destination,
         scripts: vec![],
         external: BTreeMap::new(),
         linked_targets: BTreeSet::new(),
@@ -223,6 +328,8 @@ pub(in crate::commands::build::xcode) fn make_target(
         bundle_id,
         minimum,
         extension,
+        xpc_service,
+        embedded_location: extension.then_some(EmbeddedLocation::Extension),
         settings,
         info,
         entitlements,
@@ -232,6 +339,7 @@ pub(in crate::commands::build::xcode) fn make_target(
         file_flags: BTreeMap::new(),
         flags: BTreeMap::new(),
         headers: BTreeMap::new(),
+        framework_files: BTreeMap::new(),
         libraries: BTreeSet::new(),
         frameworks: BTreeSet::new(),
         include_dirs: Vec::new(),

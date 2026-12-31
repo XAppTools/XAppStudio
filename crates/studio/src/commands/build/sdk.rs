@@ -1,8 +1,8 @@
-//! Device SDK discovery, persistence and Swift compiler configuration.
+//! Apple SDK discovery, persistence and Swift compiler configuration.
 #[cfg(test)]
 mod tests;
 mod xip;
-use super::swift_command;
+use super::{Destination, swift_command};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     env, fs,
@@ -14,6 +14,8 @@ use std::{
 };
 
 const SDKS: &str = "Platforms/iPhoneOS.platform/Developer/SDKs";
+const MACOS_SDKS: &str = "Platforms/MacOSX.platform/Developer/SDKs";
+const SIMULATOR_SDKS: &str = "Platforms/iPhoneSimulator.platform/Developer/SDKs";
 const SWIFT: &str = "Toolchains/XcodeDefault.xctoolchain/usr/lib/swift";
 // Source: https://xcodereleases.com/data.json. Preserve release order and archive variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,45 +105,129 @@ pub(super) fn version(value: &str) -> Result<u32> {
 
 impl DeviceSdk {
     pub(super) fn read(root: &Path) -> Result<Self> {
+        Self::read_for(root, Destination::Device)
+    }
+    pub(super) fn for_target(root: &Path, destination: Destination) -> Result<Self> {
+        locate_for(root, destination)
+    }
+    fn read_for(root: &Path, destination: Destination) -> Result<Self> {
+        Self::read_for_architectures(root, &[destination])
+    }
+    fn read_for_architectures(root: &Path, destinations: &[Destination]) -> Result<Self> {
+        let destination = destinations[0];
         let root = std::path::absolute(root)?;
         ensure!(
             root.join("usr/lib/libSystem.tbd").is_file()
-                && root
-                    .join("System/Library/Frameworks/UIKit.framework")
-                    .is_dir(),
-            crate::tr!("Indica un SDK iPhoneOS per dispositivo fisico")
+                && (destination.mac()
+                    || root
+                        .join("System/Library/Frameworks/UIKit.framework")
+                        .is_dir()),
+            if destination.mac() {
+                format!(
+                    "Missing system library stubs for {} in {}",
+                    destination.sdk(),
+                    root.display()
+                )
+            } else if destination.simulator() {
+                "Select an iPhoneSimulator SDK".to_owned()
+            } else {
+                crate::tr!("Indica un SDK iPhoneOS per dispositivo fisico").to_string()
+            }
         );
-        let meta: serde_json::Value = serde_json::from_slice(
-            &fs::read(root.join("SDKSettings.json"))
-                .context(crate::tr!("SDKSettings.json mancante nell’SDK"))?,
-        )?;
+        let meta = metadata(&root)?;
         let version = meta["Version"]
             .as_str()
             .context(crate::tr!("Versione mancante in SDKSettings.json"))?;
         ensure!(
             meta["CanonicalName"]
                 .as_str()
-                .is_some_and(|s| s.starts_with("iphoneos")),
-            crate::tr!("Seleziona un SDK iPhoneOS per dispositivo, non per simulatore")
+                .is_some_and(|s| s.starts_with(destination.sdk())),
+            if destination.mac() {
+                "Select a MacOSX SDK"
+            } else if destination.simulator() {
+                "Select an iPhoneSimulator SDK"
+            } else {
+                crate::tr!("Seleziona un SDK iPhoneOS per dispositivo, non per simulatore")
+            }
         );
         self::version(version)?;
+        if let Some(archs) = meta["SupportedTargets"][destination.sdk()]["Archs"].as_array() {
+            for destination in destinations {
+                ensure!(
+                    archs
+                        .iter()
+                        .any(|arch| arch.as_str() == Some(destination.arch())),
+                    "SDK {} does not support architecture {}",
+                    root.display(),
+                    destination.arch()
+                );
+            }
+        }
         Ok(Self {
             root,
             version: version.into(),
         })
     }
 
+    /// Validate the requested deployment version against the desktop SDK metadata.
+    pub(super) fn validate_minimum(&self, destination: Destination, minimum: &str) -> Result<()> {
+        let minimum_version = version(minimum)?;
+        ensure!(
+            minimum_version <= version(&self.version)?,
+            "Minimum deployment target {minimum} exceeds SDK version {}",
+            self.version
+        );
+        if destination.mac() {
+            let meta = metadata(&self.root)?;
+            if let Some(limit) =
+                meta["SupportedTargets"][destination.sdk()]["MinimumDeploymentTarget"].as_str()
+            {
+                ensure!(
+                    minimum_version >= version(limit)?,
+                    "macOS SDK {} requires deployment target {limit} or newer",
+                    self.version
+                );
+            }
+            if destination == Destination::ArmMac {
+                ensure!(
+                    minimum_version >= version("11.0")?,
+                    "ARM64 macOS requires deployment target 11.0 or newer"
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Windows Clang can inherit the host sysroot from the manifest interpreter.
     /// Pass the Darwin deployment contract directly to the linker.
-    pub(super) fn swift_link(&self, cmd: &mut Command, minimum: &str, pm: bool) -> Result<()> {
+    pub(super) fn swift_link(
+        &self,
+        cmd: &mut Command,
+        minimum: &str,
+        pm: bool,
+        destination: super::Destination,
+    ) -> Result<()> {
         if pm {
             cmd.arg("-Xswiftc");
         }
         cmd.arg(format!("-use-ld={}", super::darwin_ld()?.display()));
         if cfg!(windows) {
+            if destination.mac() {
+                // The Windows Swift driver joins the standard library runtime path
+                // with backslashes. Darwin requires a literal forward-slash rpath.
+                if pm {
+                    cmd.arg("-Xswiftc");
+                }
+                cmd.arg("-no-stdlib-rpath").args([
+                    "-Xlinker",
+                    "-rpath",
+                    "-Xlinker",
+                    "/usr/lib/swift",
+                ]);
+            }
             for arg in [
                 "-platform_version",
-                "ios",
+                destination.linker(),
                 minimum,
                 &self.version,
                 "-syslibroot",
@@ -150,7 +236,14 @@ impl DeviceSdk {
             }
             cmd.arg("-Xlinker").arg(&self.root);
             if let Some(dir) = resources(&self.root) {
-                let runtime = dir.join("clang/lib/darwin/libclang_rt.ios.a");
+                let suffix = if destination.mac() {
+                    "osx"
+                } else if destination.simulator() {
+                    "iossim"
+                } else {
+                    "ios"
+                };
+                let runtime = dir.join(format!("clang/lib/darwin/libclang_rt.{suffix}.a"));
                 if runtime.try_exists()? {
                     cmd.arg("-Xlinker").arg(runtime);
                 }
@@ -159,69 +252,150 @@ impl DeviceSdk {
         Ok(())
     }
 
-    fn check_swift(&self) -> Result<()> {
+    fn check_swift(&self, destination: Destination) -> Result<()> {
         let resources = resources(&self.root);
         let mut bases = vec![self.root.join("usr/lib/swift")];
         if let Some(dir) = resources {
-            bases.push(dir.join("iphoneos"));
+            bases.push(dir.join(destination.sdk()));
         }
         ensure!(
             bases
                 .iter()
                 .any(|d| d.join("libswiftCore.tbd").is_file()
                     || d.join("libswiftCore.dylib").is_file()),
-            crate::tr!(
-                "libswiftCore per iPhone assente. Importa Xcode.xip con la toolchain Swift."
-            )
+            if destination == Destination::Device {
+                crate::tr!(
+                    "libswiftCore per iPhone assente. Importa Xcode.xip con la toolchain Swift."
+                )
+                .to_string()
+            } else {
+                format!(
+                    "Missing libswiftCore for {}. Select a complete SDK and compatible Swift toolchain.",
+                    destination.sdk()
+                )
+            }
         );
+        let mut modules = vec![format!(
+            "{}-apple-{}",
+            destination.arch(),
+            if destination.mac() {
+                "macos"
+            } else if destination.simulator() {
+                "ios-simulator"
+            } else {
+                "ios"
+            }
+        )];
+        if destination.arch() == "arm64" && !destination.simulator() {
+            modules.push(format!("arm64e-apple-{}", destination.family()));
+        }
+        modules.push(destination.arch().to_string());
         ensure!(
-            bases.iter().any(|d| [
-                "arm64-apple-ios.swiftinterface",
-                "arm64e-apple-ios.swiftinterface",
-                "arm64-apple-ios.swiftmodule",
-                "arm64.swiftmodule"
-            ]
-            .iter()
-            .any(|file| d.join("Swift.swiftmodule").join(file).is_file())),
-            crate::tr!(
-                "Manca il modulo Swift ARM64 per iOS. Importa Xcode.xip o seleziona la cartella Developer completa."
-            )
+            bases.iter().any(|d| modules
+                .iter()
+                .any(
+                    |module| ["swiftinterface", "swiftmodule"].iter().any(|ext| d
+                        .join("Swift.swiftmodule")
+                        .join(format!("{module}.{ext}"))
+                        .is_file())
+                )),
+            if destination == Destination::Device {
+                crate::tr!("Manca il modulo Swift ARM64 per iOS. Importa Xcode.xip o seleziona la cartella Developer completa.").to_string()
+            } else {
+                format!(
+                    "Missing Swift module for {} {}. Select a complete SDK and compatible Swift toolchain.",
+                    destination.sdk(),
+                    destination.arch()
+                )
+            }
         );
         Ok(())
     }
 
     /// Check real module imports without signing, linking or running project code.
     pub fn probe(&self) -> Result<()> {
-        self.check_swift()?;
+        self.probe_for(Destination::Device)
+    }
+
+    pub(super) fn probe_for(&self, destination: Destination) -> Result<()> {
+        self.check_swift(destination)?;
+        if destination.mac() {
+            ensure!(
+                self.root.join("usr/include").is_dir(),
+                "Missing macOS SDK system headers"
+            );
+            for framework in ["AppKit", "SwiftUI", "Foundation"] {
+                ensure!(
+                    self.root
+                        .join("System/Library/Frameworks")
+                        .join(format!("{framework}.framework"))
+                        .is_dir(),
+                    "Missing macOS SDK framework {framework}"
+                );
+            }
+        }
         let folder = tempfile::tempdir()?;
         let source = folder.path().join("Check.swift");
         fs::write(
             &source,
-            "import Swift\nimport UIKit\nimport SwiftUI\nimport WidgetKit\nimport HealthKit\n",
+            if destination.mac() {
+                "import Swift\nimport AppKit\nimport SwiftUI\nimport Foundation\n"
+            } else {
+                "import Swift\nimport UIKit\nimport SwiftUI\nimport WidgetKit\nimport HealthKit\n"
+            },
         )?;
         let mut cmd = swift_command(false)?;
         configure(&mut cmd, &self.root, false);
         cmd.arg("-target")
-            .arg(format!("arm64-apple-ios{}", self.version))
+            .arg(destination.triple(&self.version))
             .arg("-sdk")
             .arg(&self.root)
             .arg("-typecheck")
             .arg("-module-cache-path")
             .arg(folder.path().join("cache"))
             .arg(source);
-        super::run(&mut cmd, crate::tr!("Verifica dei moduli Swift per iOS"))?;
+        let stage = if destination == Destination::Device {
+            crate::tr!("Verifica dei moduli Swift per iOS").to_string()
+        } else {
+            format!(
+                "Verify Swift imports for {} {}",
+                destination.sdk(),
+                destination.arch()
+            )
+        };
+        super::run(&mut cmd, &stage)?;
         Ok(())
+    }
+}
+
+pub(super) fn metadata(root: &Path) -> Result<serde_json::Value> {
+    let json = root.join("SDKSettings.json");
+    if json.try_exists()? {
+        Ok(serde_json::from_slice(&fs::read(json)?)?)
+    } else {
+        Ok(plist::from_file(root.join("SDKSettings.plist"))
+            .context(crate::tr!("SDKSettings.json mancante nell’SDK"))?)
     }
 }
 
 /// A full Xcode tree keeps Swift resources outside the SDK.
 pub(super) fn resources(sdk: &Path) -> Option<PathBuf> {
     let developer = sdk.ancestors().nth(5)?;
-    if !sdk.parent()?.ends_with(SDKS) {
+    if !sdk.parent()?.ends_with(SDKS)
+        && !sdk
+            .parent()?
+            .ends_with("Platforms/iPhoneSimulator.platform/Developer/SDKs")
+        && !sdk
+            .parent()?
+            .ends_with("Platforms/MacOSX.platform/Developer/SDKs")
+    {
         return None;
     }
     let path = developer.join(SWIFT);
-    (path.join("iphoneos").is_dir() || path.join("shims").is_dir()).then_some(path)
+    (["iphoneos", "iphonesimulator", "macosx", "shims"]
+        .iter()
+        .any(|name| path.join(name).is_dir()))
+    .then_some(path)
 }
 
 pub(super) fn configure(cmd: &mut Command, sdk: &Path, pm: bool) {
@@ -237,24 +411,33 @@ pub(super) fn configure(cmd: &mut Command, sdk: &Path, pm: bool) {
     }
 }
 
-fn base() -> Result<PathBuf> {
+pub(super) fn base() -> Result<PathBuf> {
     let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     let home =
         PathBuf::from(env::var_os(variable).context(crate::tr!("Cartella utente mancante"))?);
     ensure!(home.is_absolute(), crate::tr!("Cartella utente non valida"));
     Ok(home.join(".xcode"))
 }
-fn save(base: &Path, sdk: &DeviceSdk) -> Result<()> {
+fn selection_file(destination: Destination) -> &'static str {
+    if destination.mac() {
+        "xapp-macos-sdk.json"
+    } else if destination.simulator() {
+        "xapp-simulator-sdk.json"
+    } else {
+        "xapp-sdk.json"
+    }
+}
+fn save_for(base: &Path, sdk: &DeviceSdk, destination: Destination) -> Result<()> {
     fs::create_dir_all(base)?;
     let mut tmp = tempfile::NamedTempFile::new_in(base)?;
     serde_json::to_writer(&mut tmp, &sdk.root)?;
     tmp.flush()?;
-    tmp.persist(base.join("xapp-sdk.json"))?;
+    tmp.persist(base.join(selection_file(destination)))?;
     Ok(())
 }
 
-fn saved(base: &Path) -> Result<Option<DeviceSdk>> {
-    let config = base.join("xapp-sdk.json");
+fn saved_for(base: &Path, destination: Destination) -> Result<Option<DeviceSdk>> {
+    let config = base.join(selection_file(destination));
     if !config.try_exists()? {
         return Ok(None);
     }
@@ -263,60 +446,124 @@ fn saved(base: &Path) -> Result<Option<DeviceSdk>> {
         path.is_absolute(),
         crate::tr!("Percorso SDK salvato non valido")
     );
-    DeviceSdk::read(&path)
+    DeviceSdk::read_for(&path, destination)
         .with_context(|| crate::tr!("SDK non più disponibile in {}", path.display()))
         .map(Some)
 }
 
+pub(super) fn reset_for(destination: Destination) -> Result<()> {
+    let config = base()?.join(selection_file(destination));
+    if config.try_exists()? {
+        fs::remove_file(config)?;
+    }
+    Ok(())
+}
+
 pub fn current() -> Result<Option<DeviceSdk>> {
-    let dir = base()?;
-    if let Some(sdk) = saved(&dir)? {
+    current_for(Destination::Device)
+}
+
+pub(super) fn current_for(destination: Destination) -> Result<Option<DeviceSdk>> {
+    if let Some(sdk) = configured_for(destination)? {
         return Ok(Some(sdk));
     }
     if let Some(path) = env::var_os("SDKROOT") {
-        return DeviceSdk::read(Path::new(&path)).map(Some);
+        return locate_for(Path::new(&path), destination).map(Some);
     }
     Ok(None)
 }
 
+pub(super) fn configured_for(destination: Destination) -> Result<Option<DeviceSdk>> {
+    saved_for(&base()?, destination)
+}
+
 /// Locate an SDK selected directly or through an extracted Xcode distribution.
 pub fn locate(path: &Path) -> Result<DeviceSdk> {
-    if path.join("SDKSettings.json").is_file() {
-        return DeviceSdk::read(path);
+    locate_for(path, Destination::Device)
+}
+
+pub(super) fn locate_for(path: &Path, destination: Destination) -> Result<DeviceSdk> {
+    locate_for_architectures(path, &[destination])
+}
+
+pub(super) fn locate_for_architectures(
+    path: &Path,
+    destinations: &[Destination],
+) -> Result<DeviceSdk> {
+    let destination = *destinations
+        .first()
+        .context("Select at least one SDK architecture")?;
+    ensure!(
+        destinations
+            .iter()
+            .all(|other| other.sdk() == destination.sdk()),
+        "SDK architectures must share one platform"
+    );
+    let (sdks, prefix) = if destination.mac() {
+        (MACOS_SDKS, "MacOSX")
+    } else if destination.simulator() {
+        (SIMULATOR_SDKS, "iPhoneSimulator")
+    } else {
+        (SDKS, "iPhoneOS")
+    };
+    let has_metadata = |root: &Path| {
+        root.join("SDKSettings.json").is_file() || root.join("SDKSettings.plist").is_file()
+    };
+    if has_metadata(path) {
+        return DeviceSdk::read_for_architectures(path, destinations);
     }
+    let mut choices = Vec::new();
+    let mut invalid = Vec::new();
     for dev in [
         "",
         "Contents/Developer",
         "Developer",
         "Xcode.app/Contents/Developer",
     ] {
-        let sdks = path.join(dev).join(SDKS);
+        let sdks = path.join(dev).join(sdks);
         if !sdks.is_dir() {
             continue;
         }
-        let mut choices = vec![];
         for item in fs::read_dir(sdks)? {
             let entry = item?;
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.starts_with("iPhoneOS")
-                && name.ends_with(".sdk")
-                && entry.path().join("SDKSettings.json").is_file()
-            {
-                let sdk = DeviceSdk::read(&entry.path())?;
-                choices.push((version(&sdk.version)?, sdk));
+            if name.starts_with(prefix) && name.ends_with(".sdk") && has_metadata(&entry.path()) {
+                match DeviceSdk::read_for_architectures(&entry.path(), destinations) {
+                    Ok(sdk) => choices.push((version(&sdk.version)?, sdk)),
+                    Err(error) => invalid.push(format!("{}: {error:#}", entry.path().display())),
+                }
             }
         }
-        if let Some((_, sdk)) = choices.into_iter().max_by_key(|p| p.0) {
-            return Ok(sdk);
-        }
+    }
+    if let Some((_, sdk)) = choices
+        .into_iter()
+        .max_by(|a, b| (&a.0, &a.1.root).cmp(&(&b.0, &b.1.root)))
+    {
+        return Ok(sdk);
+    }
+    ensure!(
+        invalid.is_empty(),
+        "No compatible SDK: {}",
+        invalid.join("; ")
+    );
+    if destination.mac() || destination.simulator() {
+        bail!("Select {prefix}.sdk, Developer or Xcode.app")
     }
     bail!(crate::tr!(
         "Seleziona iPhoneOS.sdk, Developer o Xcode.app per dispositivo fisico."
     ))
 }
 pub fn remember(sdk: &DeviceSdk) -> Result<()> {
-    save(&base()?, &DeviceSdk::read(&sdk.root)?)
+    save_for(&base()?, &DeviceSdk::read(&sdk.root)?, Destination::Device)
+}
+
+pub(super) fn remember_for(sdk: &DeviceSdk, destination: Destination) -> Result<()> {
+    save_for(
+        &base()?,
+        &DeviceSdk::read_for(&sdk.root, destination)?,
+        destination,
+    )
 }
 
 fn check(cancel: &AtomicBool) -> Result<()> {
@@ -568,6 +815,15 @@ pub fn install(
     cancel: &AtomicBool,
     status: &dyn Fn(String),
 ) -> Result<DeviceSdk> {
+    import_sdk(path, cancel, status, false)
+}
+
+pub(super) fn import_sdk(
+    path: Option<&Path>,
+    cancel: &AtomicBool,
+    status: &dyn Fn(String),
+    desktop: bool,
+) -> Result<DeviceSdk> {
     let dir = base()?;
     fs::create_dir_all(&dir)?;
     let file = if let Some(path) = path {
@@ -587,11 +843,12 @@ pub fn install(
     } else {
         download(&dir, None, cancel, status)?.0
     };
-    unpack(&dir, file, cancel, status)
+    unpack(&dir, desktop, file, cancel, status)
 }
 
 fn unpack(
     dir: &Path,
+    desktop: bool,
     file: fs::File,
     cancel: &AtomicBool,
     status: &dyn Fn(String),
@@ -600,7 +857,10 @@ fn unpack(
         .prefix("staging-")
         .tempdir_in(dir)?;
     let developer = stage.path().join("Developer");
-    xip::extract(file, &developer, cancel, status)?;
+    xip::extract(file, &developer, cancel, status, desktop)?;
+    if desktop {
+        locate_for(&developer, Destination::ArmMac)?;
+    }
     let sdk = locate(&developer)?;
     ensure!(
         matches!(sdk.version.split('.').next(), Some("26" | "27")),
@@ -620,6 +880,12 @@ fn unpack(
         dest = dir.join(format!("{name}-{}", unique.to_string_lossy()));
     }
     let relative = sdk.root.strip_prefix(stage.path())?;
+    fs::write(
+        stage.path().join(".xapp-install"),
+        dest.file_name()
+            .and_then(|n| n.to_str())
+            .context("Invalid SDK name")?,
+    )?;
     fs::rename(stage.path(), &dest).context(crate::tr!(
         "Impossibile installare l’SDK nella cartella .xcode"
     ))?;

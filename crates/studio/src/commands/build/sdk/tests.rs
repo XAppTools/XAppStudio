@@ -24,10 +24,26 @@ fn archive_for(extra: &str, version: &str) -> fs::File {
     let prefix = "./Xcode.app/Contents/Developer";
     let sdk = format!("{prefix}/{SDKS}/iPhoneOS{version}.sdk");
     let swift = format!("{prefix}/{SWIFT}/iphoneos");
+    let desktop = format!("{prefix}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk");
     let settings =
         serde_json::json!({"Version":version,"CanonicalName":format!("iphoneos{version}")})
             .to_string();
     for (id, name, data) in [
+        (
+            91,
+            format!("{desktop}/SDKSettings.json"),
+            r#"{"Version":"27.0","CanonicalName":"macosx27.0"}"#,
+        ),
+        (
+            92,
+            format!("{desktop}/usr/lib/libSystem.tbd"),
+            "desktop stub",
+        ),
+        (
+            93,
+            format!("{desktop}/usr/share/man/man3/Module::Help.3pm"),
+            "manual",
+        ),
         (1, format!("{sdk}/SDKSettings.json"), settings.as_str()),
         (2, format!("{sdk}/usr/lib/libSystem.tbd"), "stub"),
         (
@@ -66,6 +82,20 @@ fn archive_for(extra: &str, version: &str) -> fs::File {
         10,
         0o120777,
         b"../clang/23",
+    );
+    entry(
+        &mut stream,
+        &format!("{desktop}/usr/include/sample.h"),
+        94,
+        0o100644,
+        b"header",
+    );
+    entry(
+        &mut stream,
+        &format!("{desktop}/usr/include/alias"),
+        95,
+        0o120777,
+        b".",
     );
     if !extra.is_empty() {
         entry(&mut stream, &format!("{sdk}/{extra}"), 7, 0o100644, b"x");
@@ -149,10 +179,40 @@ fn xip_ddi_only_reads_the_regular_file_from_the_resource_package() {
 }
 
 #[test]
+fn desktop_sdk_is_opt_in() {
+    for desktop in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let device = unpack(dir.path(), desktop, archive(""), &false.into(), &|_| {}).unwrap();
+        let dev = device.root.ancestors().nth(5).unwrap();
+        let sdk = locate_for(dev, Destination::ArmMac);
+        assert_eq!(sdk.is_ok(), desktop);
+        if desktop {
+            let root = sdk.unwrap().root;
+            assert_eq!(
+                fs::read(root.join("usr/include/alias/sample.h")).unwrap(),
+                b"header"
+            );
+            assert!(!root.join("usr/include/alias/alias").exists());
+        }
+    }
+}
+
+#[test]
 fn xip_installs_device_and_swift_and_restores_selection() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(saved(dir.path()).unwrap().is_none());
-    let sdk = unpack(dir.path(), archive(""), &AtomicBool::new(false), &|_| {}).unwrap();
+    assert!(
+        saved_for(dir.path(), Destination::Device)
+            .unwrap()
+            .is_none()
+    );
+    let sdk = unpack(
+        dir.path(),
+        false,
+        archive(""),
+        &AtomicBool::new(false),
+        &|_| {},
+    )
+    .unwrap();
     assert_eq!(sdk.version, "27.3");
     assert_eq!(
         fs::read(sdk.root.join("usr/lib/alias.tbd")).unwrap(),
@@ -166,8 +226,14 @@ fn xip_installs_device_and_swift_and_restores_selection() {
         fs::read(sdk.root.join("usr/lib/linked.tbd")).unwrap(),
         b"shared bytes"
     );
-    save(dir.path(), &sdk).unwrap();
-    assert_eq!(saved(dir.path()).unwrap().unwrap().root, sdk.root);
+    save_for(dir.path(), &sdk, Destination::Device).unwrap();
+    assert_eq!(
+        saved_for(dir.path(), Destination::Device)
+            .unwrap()
+            .unwrap()
+            .root,
+        sdk.root
+    );
     let res = resources(&sdk.root).unwrap();
     assert_eq!(
         fs::read(res.join("clang/include/header.h")).unwrap(),
@@ -190,7 +256,13 @@ fn xip_installs_device_and_swift_and_restores_selection() {
         fs::write(&runtime, "runtime").unwrap();
         for pm in [false, true] {
             let mut cmd = Command::new("swift");
-            sdk.swift_link(&mut cmd, "26.0", pm).unwrap();
+            sdk.swift_link(
+                &mut cmd,
+                "26.0",
+                pm,
+                crate::commands::build::Destination::Device,
+            )
+            .unwrap();
             let args = cmd
                 .get_args()
                 .map(|s| s.to_string_lossy())
@@ -212,6 +284,7 @@ fn xip_installs_device_and_swift_and_restores_selection() {
     }
     let second = unpack(
         dir.path(),
+        false,
         archive("version.txt"),
         &AtomicBool::new(false),
         &|_| {},
@@ -219,12 +292,113 @@ fn xip_installs_device_and_swift_and_restores_selection() {
     .unwrap();
     assert_ne!(second.root, sdk.root);
     assert!(second.root.join("version.txt").is_file());
-    assert_eq!(saved(dir.path()).unwrap().unwrap().root, sdk.root);
+    assert_eq!(
+        saved_for(dir.path(), Destination::Device)
+            .unwrap()
+            .unwrap()
+            .root,
+        sdk.root
+    );
     let renamed = sdk.root.with_file_name("moved.sdk");
     fs::rename(&sdk.root, &renamed).unwrap();
-    assert!(saved(dir.path()).is_err());
-    save(dir.path(), &DeviceSdk::read(&renamed).unwrap()).unwrap();
-    assert_eq!(saved(dir.path()).unwrap().unwrap().root, renamed);
+    assert!(saved_for(dir.path(), Destination::Device).is_err());
+    save_for(
+        dir.path(),
+        &DeviceSdk::read(&renamed).unwrap(),
+        Destination::Device,
+    )
+    .unwrap();
+    assert_eq!(
+        saved_for(dir.path(), Destination::Device)
+            .unwrap()
+            .unwrap()
+            .root,
+        renamed
+    );
+}
+
+#[test]
+fn desktop_sdk_selection_checks_versions_architectures_and_swift_inputs() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let device = unpack(dir.path(), true, archive(""), &false.into(), &|_| {})?;
+    let dev = device.root.ancestors().nth(5).unwrap();
+    let desktop = locate_for(dev, Destination::ArmMac)?;
+    let newer = dev.join(MACOS_SDKS).join("MacOSX28.0.sdk");
+    fs::create_dir_all(newer.join("usr/lib/swift/Swift.swiftmodule"))?;
+    fs::write(newer.join("usr/lib/libSystem.tbd"), b"stub")?;
+    fs::write(newer.join("usr/lib/swift/libswiftCore.tbd"), b"stub")?;
+    let metadata = serde_json::json!({"CanonicalName":"macosx28.0", "Version":"28.0", "SupportedTargets":{"macosx": {"Archs":["arm64"], "MinimumDeploymentTarget":"13.0"}}});
+    fs::write(newer.join("SDKSettings.json"), metadata.to_string())?;
+    let arm = locate_for(dev, Destination::ArmMac)?;
+    let intel = locate_for(dev, Destination::IntelMac)?;
+    assert_eq!(arm.root, newer);
+    assert_eq!(intel.root, desktop.root);
+    assert_eq!(
+        locate_for_architectures(dev, &[Destination::ArmMac, Destination::IntelMac])?.root,
+        desktop.root
+    );
+    assert!(locate_for(&newer, Destination::IntelMac).is_err());
+    assert!(locate_for(&newer, Destination::Device).is_err());
+    assert!(arm.validate_minimum(Destination::ArmMac, "12.0").is_err());
+    assert!(arm.validate_minimum(Destination::ArmMac, "28.1").is_err());
+    arm.validate_minimum(Destination::ArmMac, "13.0")?;
+    assert!(arm.check_swift(Destination::ArmMac).is_err());
+    fs::write(
+        newer.join("usr/lib/swift/Swift.swiftmodule/arm64e-apple-macos.swiftinterface"),
+        b"module",
+    )?;
+    arm.check_swift(Destination::ArmMac)?;
+    assert!(arm.check_swift(Destination::IntelMac).is_err());
+    #[cfg(windows)]
+    for pm in [false, true] {
+        let mut command = Command::new("swiftc");
+        arm.swift_link(&mut command, "13.0", pm, Destination::ArmMac)?;
+        let args = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy())
+            .collect::<Vec<_>>();
+        let suppression = args
+            .iter()
+            .position(|arg| arg == "-no-stdlib-rpath")
+            .unwrap();
+        assert_eq!(args[suppression - 1] == "-Xswiftc", pm);
+        assert!(
+            args.windows(4)
+                .any(|args| args == ["-Xlinker", "-rpath", "-Xlinker", "/usr/lib/swift"])
+        );
+        let mut device_command = Command::new("swiftc");
+        device.swift_link(&mut device_command, "26.0", pm, Destination::Device)?;
+        assert!(
+            !device_command
+                .get_args()
+                .any(|arg| arg == "-no-stdlib-rpath" || arg == "/usr/lib/swift")
+        );
+    }
+    assert!(resources(&desktop.root).is_some());
+    save_for(dir.path(), &device, Destination::Device)?;
+    save_for(dir.path(), &arm, Destination::ArmMac)?;
+    assert_eq!(
+        saved_for(dir.path(), Destination::Device)?.unwrap().root,
+        device.root
+    );
+    assert_eq!(
+        saved_for(dir.path(), Destination::ArmMac)?.unwrap().root,
+        arm.root
+    );
+    assert!(saved_for(dir.path(), Destination::ArmSimulator)?.is_none());
+    assert!(saved_for(dir.path(), Destination::IntelMac).is_err());
+    let plist_sdk = dir.path().join("MacOSX25.sdk");
+    fs::create_dir_all(plist_sdk.join("usr/lib"))?;
+    fs::write(plist_sdk.join("usr/lib/libSystem.tbd"), b"stub")?;
+    plist::to_file_xml(
+        plist_sdk.join("SDKSettings.plist"),
+        &serde_json::json!({"CanonicalName":"macosx25.0","Version":"25.0"}),
+    )?;
+    assert_eq!(
+        locate_for(&plist_sdk, Destination::IntelMac)?.version,
+        "25.0"
+    );
+    Ok(())
 }
 #[test]
 fn invalid_or_cancelled_xip_does_not_publish() {
@@ -252,7 +426,7 @@ fn invalid_or_cancelled_xip_does_not_publish() {
         (archive("CON.txt"), false),
         (archive(""), true),
     ] {
-        assert!(unpack(dir.path(), file, &AtomicBool::new(cancel), &|_| {}).is_err());
+        assert!(unpack(dir.path(), false, file, &AtomicBool::new(cancel), &|_| {}).is_err());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }
@@ -275,7 +449,7 @@ fn xip_detects_index_and_content_corruption_before_extraction() {
         file.seek(SeekFrom::Current(-1)).unwrap();
         file.write_all(&[byte[0] ^ 1]).unwrap();
         file.rewind().unwrap();
-        let err = unpack(dir.path(), file, &AtomicBool::new(false), &|_| {}).unwrap_err();
+        let err = unpack(dir.path(), false, file, &AtomicBool::new(false), &|_| {}).unwrap_err();
         assert_eq!(err.to_string(), message);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
@@ -352,7 +526,14 @@ fn xip_shared_cache_reuses_verified_renamed_download_and_rejects_corruption() {
 fn xip_sdk_supports_26_and_preserves_27_installations() {
     let dir = tempfile::tempdir().unwrap();
     for version in ["27.3", "26.6"] {
-        let sdk = unpack(dir.path(), archive_for("", version), &false.into(), &|_| {}).unwrap();
+        let sdk = unpack(
+            dir.path(),
+            false,
+            archive_for("", version),
+            &false.into(),
+            &|_| {},
+        )
+        .unwrap();
         assert_eq!(sdk.version, version);
     }
     assert!(dir.path().join("iPhoneOS-27.3/Developer").is_dir());

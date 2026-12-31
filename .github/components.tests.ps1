@@ -21,18 +21,26 @@ try {
     }
     $first = git -C $remote rev-parse 'HEAD~1'
     $second = git -C $remote rev-parse HEAD
-    foreach ($mode in 'locked','latest') {
+    git -C $remote switch -q -c validation
+    Set-Content -LiteralPath "$remote/example" -Value 'validation'
+    git -C $remote add example
+    git -C $remote -c user.name=Test -c user.email=test@example.invalid commit -qm validation
+    if ($LASTEXITCODE) { throw 'Cannot create validation commit' }
+    $validation = git -C $remote rev-parse HEAD
+    git -C $remote switch -q main
+    foreach ($mode in 'locked','latest','validation') {
         $app = Join-Path $root "$mode/XAppStudio"
         $component = Join-Path $root "$mode/xsample"
         [void][IO.Directory]::CreateDirectory($app)
         Copy-Item -LiteralPath "$PSScriptRoot/../components.ps1" -Destination $app
-        Set-Content -LiteralPath "$app/components.lock" -Value "$first xsample"
+        $pinned = if ($mode -eq 'validation') { $validation } else { $first }
+        Set-Content -LiteralPath "$app/components.lock" -Value "$pinned xsample"
         if ($mode -eq 'latest') {
             & "$app/components.ps1" -Latest
             $expected = $second
         } else {
             & "$app/components.ps1" -Locked
-            $expected = $first
+            $expected = $pinned
         }
         & "$app/components.ps1" -Locked
         if ((git -C $component rev-parse HEAD) -ne $expected -or

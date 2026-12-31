@@ -214,7 +214,11 @@ impl App {
             )
             .padding([6, 8])
             .style(quiet_action),
-            hint(tr!("Cerca dispositivi USB (F5)")),
+            hint(if self.wifi {
+                "Wi-Fi (F5)"
+            } else {
+                tr!("Cerca dispositivi USB (F5)")
+            }),
             tooltip::Position::Top,
         )
         .style(panel)
@@ -230,6 +234,10 @@ impl App {
         } else {
             hint(if self.scanning {
                 tr!("Attendi la fine della ricerca.")
+            } else if self.wifi {
+                self.usb_error
+                    .as_deref()
+                    .unwrap_or("Pair over USB first, enable Wi-Fi sync and refresh.")
             } else {
                 self.usb_error.as_deref().unwrap_or(tr!(
                     "Collega e sblocca l’iPhone. Autorizza il PC e premi Aggiorna."
@@ -241,13 +249,18 @@ impl App {
         column![
             setup_header(
                 &PHONE,
-                if compact {
+                if self.wifi {
+                    "Wi-Fi"
+                } else if compact {
                     "USB"
                 } else {
                     tr!("Dispositivo USB")
                 },
                 refresh.into()
             ),
+            iced::widget::checkbox(self.wifi)
+                .label("Wi-Fi")
+                .on_toggle_maybe((!self.scanning && self.renewal.is_none()).then_some(Msg::Wifi)),
             self.usb_status(),
             device
         ]
@@ -474,6 +487,8 @@ impl App {
                     "Verifica che l’IPA corrisponda all’app e che sia selezionato lo stesso iPhone."
                 )
             }
+        } else if self.wifi && (self.scanning || !install) {
+            "Wi-Fi · Select a paired device for installation."
         } else if self.scanning {
             tr!("Ricerca USB in corso. Puoi già salvare l’IPA sul PC.")
         } else if !install {

@@ -66,6 +66,9 @@ impl App {
     }
 
     pub(super) fn needs_sdk_lookup(&self) -> bool {
+        if self.project.requires_app_output() {
+            return false;
+        }
         if self.requires_sdk_selection() {
             return self.project.sdk.is_none();
         }

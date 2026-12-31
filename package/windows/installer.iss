@@ -185,9 +185,13 @@ begin
       Actions := Task.Definition.Actions;
       if Actions.Count = 1 then begin
         Action := Actions.Item(1);
-        if (CompareText(ExtractFileName(Action.Path), 'pwsh.exe') = 0)
+        if ((CompareText(Action.Path, ExpandConstant('{app}\dist\xapp-signer.exe')) = 0)
+          and (Pos('renewal run ', String(Action.Arguments)) = 1))
+          or ((CompareText(Action.Path, ExpandConstant('{app}\dist\xapp-gui.exe')) = 0)
+          and (Pos('--renew-usb ', String(Action.Arguments)) = 1))
+          or ((CompareText(ExtractFileName(Action.Path), 'pwsh.exe') = 0)
           and ((CompareText(Copy(String(Action.Arguments), 1, Length(Prefix)), Prefix) = 0)
-            or (CompareText(Copy(String(Action.Arguments), 1, Length(BackgroundPrefix)), BackgroundPrefix) = 0)) then
+            or (CompareText(Copy(String(Action.Arguments), 1, Length(BackgroundPrefix)), BackgroundPrefix) = 0))) then
           Root.DeleteTask(Name, 0);
       end;
     end;

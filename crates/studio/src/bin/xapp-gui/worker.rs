@@ -208,10 +208,16 @@ fn preview(path: PathBuf) -> Result<Preview> {
     })
 }
 
-pub async fn usb() -> Result<Vec<Phone>, String> {
-    let devices = tokio::time::timeout(Duration::from_secs(8), device::usb_devices())
+pub async fn usb(wifi: bool) -> Result<Vec<Phone>, String> {
+    let devices = tokio::time::timeout(Duration::from_secs(8), device::devices(wifi))
         .await
-        .map_err(|_| xapp_signer::tr!("Il servizio USB non risponde.").to_string())?
+        .map_err(|_| {
+            if wifi {
+                "Wi-Fi discovery timed out.".to_string()
+            } else {
+                xapp_signer::tr!("Il servizio USB non risponde.").to_string()
+            }
+        })?
         .map_err(|error| error.to_string())?;
     Ok(devices.into_iter().map(|d| Phone(d.udid)).collect())
 }

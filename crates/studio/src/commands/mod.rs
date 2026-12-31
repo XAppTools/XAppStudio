@@ -2,10 +2,13 @@ use clap::{Parser, Subcommand};
 
 pub mod account;
 pub mod build;
+pub mod connect;
+pub mod dev;
 pub mod device;
 pub mod entitlements;
 pub mod macho;
 pub mod new;
+pub mod renewal;
 pub mod sign;
 
 #[derive(Debug, Parser)]
@@ -24,6 +27,31 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
+    /// Manage automatic USB renewals.
+    #[command(subcommand)]
+    Renewal(renewal::Renewal),
+    /// Manage SDKs, configure editors and export projects.
+    #[command(subcommand)]
+    Tools(build::developer::Developer),
+    /// Run the SourceKit-LSP build server on standard input and output.
+    BuildServer {
+        project: std::path::PathBuf,
+        sdk: std::path::PathBuf,
+        #[arg(long)]
+        target: Option<String>,
+        #[arg(long)]
+        scheme: Option<String>,
+        #[arg(long)]
+        triple: Option<String>,
+    },
+    /// Manage provisioning profiles using an App Store Connect team key.
+    Connect(connect::Connect),
+    #[command(about = crate::tr!("Build, sign and install on iPhone"))]
+    Dev(dev::DevArgs),
+    #[command(about = crate::tr!("Launch an installed app"))]
+    Launch(device::AppArgs),
+    #[command(about = crate::tr!("Uninstall an app and delete its data"))]
+    Uninstall(device::AppArgs),
     #[command(about = crate::tr!("Create an xtool v1 SwiftUI package in a new directory"))]
     New(new::NewArgs),
     #[command(about = crate::tr!("Compile an xtool package, Xcode project, workspace or trusted local sources"))]
@@ -56,6 +84,8 @@ pub enum Commands {
     },
     #[command(about = crate::tr!("Count USB devices visible through usbmuxd"))]
     Devices {
+        #[arg(long)]
+        wifi: bool,
         #[arg(long)]
         show_udid: bool,
     },

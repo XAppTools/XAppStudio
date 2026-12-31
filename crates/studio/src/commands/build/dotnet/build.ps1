@@ -7,6 +7,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/paths.ps1"
+. "$PSScriptRoot/native-assets.ps1"
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = 'true'
 $env:CARGO_NET_OFFLINE = 'true'
@@ -37,9 +38,10 @@ try {
     }
     $lock = if ($initial.NuGetLockFilePath) { $initial.NuGetLockFilePath } else { 'packages.lock.json' }
     if (Test-Path -LiteralPath ([IO.Path]::GetFullPath($lock,$initial.MSBuildProjectDirectory))) { $options += '-p:RestoreLockedMode=true' }
-    & dotnet build $Project @options
+    # A changed source can retain its previous timestamp on the host filesystem.
+    & dotnet build $Project @options --no-incremental
     if ($LASTEXITCODE) { throw 'Managed iOS build failed. Check the local NuGet cache and workload.' }
-    $query = & dotnet msbuild $Project @options -nologo -getProperty:TargetDir,AssemblyName,ApplicationId,ApplicationVersion,ApplicationDisplayVersion,ApplicationTitle,SupportedOSPlatformVersion,AppBundleManifest,ProjectAssetsFile,NetCoreRoot,TargetFramework,IntermediateOutputPath,MSBuildProjectDirectory,AppIcon,CodesignEntitlements,OutputType -getItem:BundleResource,Content,NativeReference,ImageAsset,InterfaceDefinition
+    $query = & dotnet msbuild $Project @options -nologo -getProperty:TargetDir,AssemblyName,ApplicationId,ApplicationVersion,ApplicationDisplayVersion,ApplicationTitle,SupportedOSPlatformVersion,AppBundleManifest,ProjectAssetsFile,NetCoreRoot,TargetFramework,IntermediateOutputPath,MSBuildProjectDirectory,AppIcon,CodesignEntitlements,OutputType,_ResourcePrefix,UseMonoRuntime,PublishAot,Registrar,RuntimeIdentifier -getItem:BundleResource,Content,NativeReference,ImageAsset,InterfaceDefinition
     if ($LASTEXITCODE) { throw "Cannot evaluate the iOS project. $query" }
     $model = $query | ConvertFrom-Json
     $p = $model.Properties
@@ -49,6 +51,10 @@ try {
     if ($p.OutputType -ne 'Exe' -or $name -notmatch '^[\w.-]+$' -or $name -in '.', '..' -or
         $minimum -notmatch '^\d+\.\d+(\.\d+)?$' -or [version]$minimum -gt [version]$env:XAPP_SDK_VERSION) {
         throw 'Select a .NET 11 iOS application and a matching iPhoneOS SDK.'
+    }
+    if ($p.UseMonoRuntime -eq 'true' -or $p.PublishAot -eq 'true' -or
+        $p.Registrar -ne 'dynamic' -or $p.RuntimeIdentifier -ne 'ios-arm64') {
+        throw 'Local iOS compilation requires CoreCLR, the dynamic registrar and ios-arm64.'
     }
     $config = Get-Content -Raw -LiteralPath "$bin/$name.runtimeconfig.json" | ConvertFrom-Json -AsHashtable
     $ios = ($config.runtimeOptions.includedFrameworks | Where-Object name -eq 'Microsoft.iOS').version
@@ -104,7 +110,8 @@ try {
     if ($catalogs.Count) {
         $catalogs = @($catalogs | Sort-Object -Unique)
         $flags = @('--compile',$App,'--platform','iphoneos','--minimum-deployment-target',$minimum,'--output-partial-info-plist',"$work/icons.plist")
-        if ($p.AppIcon) { $flags += '--app-icon',$p.AppIcon }
+        $appIcon = Get-AppIconName $p.AppIcon $dict
+        if ($appIcon) { $flags += '--app-icon',$appIcon }
         foreach ($family in $dict.SelectNodes("key[.='UIDeviceFamily']/following-sibling::*[1]/integer")) {
             $flags += '--target-device',$(if ($family.InnerText -eq '2') { 'ipad' } else { 'iphone' })
         }
@@ -127,12 +134,8 @@ try {
     if ($p.CodesignEntitlements) {
         Copy-Item -LiteralPath ([IO.Path]::GetFullPath($p.CodesignEntitlements,$p.MSBuildProjectDirectory)) -Destination "$App/XApp.entitlements"
     }
-    foreach ($item in $model.Items.BundleResource + $model.Items.Content) {
-        $relative = $item.LogicalName ?? $item.Link ?? $item.Identity
-        $dest = Resolve-BundlePath $App $relative
-        New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
-        Copy-Item -LiteralPath $item.FullPath -Destination $dest
-    }
+    $resourcePrefixes = @(Get-ResourcePrefixes $p._ResourcePrefix $p.MSBuildProjectDirectory)
+    Copy-BundleResources $App ($model.Items.BundleResource + $model.Items.Content) $resourcePrefixes
     Copy-Item "$bin/*.dll","$bin/$name.runtimeconfig.json" -Destination $App
     foreach ($file in Get-ChildItem $bin -Recurse -File -Include '*.ttf','*.otf','*.resources.dll') {
         $dest = Join-Path $App ([IO.Path]::GetRelativePath($bin,$file.FullName))
@@ -146,6 +149,7 @@ try {
     $references = @()
     foreach ($ref in $model.Items.NativeReference) {
         $references += @{path=$ref.FullPath; force=($ref.ForceLoad -eq 'true')}
+        $link += @(Get-NativeFrameworkArguments $ref)
     }
     foreach ($zip in Get-ChildItem $bin -File -Filter '*.resources.zip') {
         $directory = Join-Path $work $zip.BaseName
@@ -154,9 +158,7 @@ try {
         foreach ($ref in $binding.SelectNodes('/BindingAssembly/NativeReference')) {
             $path = Resolve-BundlePath $directory $ref.GetAttribute('Name')
             $references += @{path=$path; force=($ref.ForceLoad -eq 'true')}
-            foreach ($framework in ($ref.Frameworks -split '\s+')) { if ($framework) { $link += '-framework',$framework } }
-            foreach ($framework in ($ref.WeakFrameworks -split '\s+')) { if ($framework) { $link += '-weak_framework',$framework } }
-            if ($ref.LinkerFlags) { throw "Unrecognized binding linker flags: $($ref.LinkerFlags)" }
+            $link += @(Get-NativeFrameworkArguments $ref)
         }
     }
     $assets = Get-Content $p.ProjectAssetsFile -Raw | ConvertFrom-Json -AsHashtable
@@ -181,13 +183,7 @@ static xamarin_r2r_module runtime_modules[] = {{"$([IO.Path]::GetFileName($runti
 "@
         $registration = 'xamarin_r2r_modules = runtime_modules; xamarin_r2r_module_count = 1;'
     }
-    foreach ($entry in $assets.libraries.Values) {
-        if ($entry.type -ne 'package') { continue }
-        foreach ($file in @($entry.files) -match '^runtimes/ios/native/[^/]+\.framework/Info.plist$') {
-            $folder = Split-Path "$packages/$($entry.path)/$file"
-            $references += @{path=$folder;force=$false}
-        }
-    }
+    $references += @(Get-NativePackageReferences $assets $p.TargetFramework)
     if ($Prepare) {
         $extra = & $Prepare -App $App -Output $bin -Work $work -Cache $cache -Toolchain $PSScriptRoot
         if ($extra) { $link += $extra }
@@ -226,8 +222,8 @@ int main(int argc, char **argv) {
         $link += '-framework',$framework
     }
     $interfaces = @(foreach ($item in $model.Items.InterfaceDefinition) {
-        $logical = $item.LogicalName ?? $item.Link ?? $item.Identity
-        @{source=$item.FullPath; name=$logical.Replace('\', '/')}
+        $logical = Get-BundleResourceName $item $resourcePrefixes
+        @{source=$item.FullPath; name=$logical}
     })
     @{
         arguments=$link

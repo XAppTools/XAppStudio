@@ -1,5 +1,6 @@
 //! Display only state reported by the selected IPA, Apple session and USB service.
 mod account;
+pub(super) mod developer;
 mod devices;
 mod files;
 mod home;
@@ -382,7 +383,7 @@ impl App {
             .into(),
         };
         let home = matches!(self.page, Page::Home | Page::Signing(_));
-        let enabled = !self.scanning && self.selected.is_some();
+        let enabled = !self.wifi && !self.scanning && self.selected.is_some();
         let usb_tool =
             |icon: &'static image::Handle, name: &'static str, detail: &'static str, msg: Msg| {
                 let content = row![
@@ -465,6 +466,17 @@ impl App {
     }
 
     fn usb_status(&self) -> iced::widget::Text<'static> {
+        if self.wifi {
+            let label = if self.scanning {
+                "Wi-Fi …".to_owned()
+            } else {
+                format!("Wi-Fi · {}", self.phones.len())
+            };
+            return text(label)
+                .size(14)
+                .font(bold())
+                .color(if self.selected.is_some() { GREEN } else { DIM });
+        }
         let (label, color) = match self.phones.len() {
             _ if self.scanning => (tr!("Ricerca USB in corso…").into(), DIM),
             _ if self.usb_error.is_some() => (tr!("Errore USB").into(), WARN),
@@ -553,6 +565,7 @@ impl App {
                     Some(Phase::Profiles) => tr!("Registrazione e download dei profili"),
                     Some(Phase::Signing) => tr!("Firma degli eseguibili"),
                     Some(Phase::Checking) => tr!("Controllo della firma"),
+                    Some(Phase::Installing(_)) if self.wifi => "Wi-Fi",
                     Some(Phase::Installing(_)) => tr!("Installazione USB"),
                     Some(Phase::Saving) => tr!("Salvataggio dell’IPA"),
                 };

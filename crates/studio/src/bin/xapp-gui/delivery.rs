@@ -68,6 +68,7 @@ impl App {
             package: file.path.clone(),
             reviewed_digest: Some(file.digest),
             register_and_install: install,
+            wifi: self.wifi,
             udid: if install {
                 Some(self.selected.as_ref()?.0.clone())
             } else {

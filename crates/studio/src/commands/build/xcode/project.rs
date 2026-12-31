@@ -166,12 +166,24 @@ impl Project {
     fn targets(&self) -> Result<Vec<&str>> {
         array(self.obj(&self.main)?, "targets")
     }
-    pub fn applications(&self) -> Result<Vec<(String, String)>> {
+    pub fn products(&self, include_libraries: bool) -> Result<Vec<(String, String, String)>> {
         let mut apps = Vec::new();
         for id in self.targets()? {
             let target = self.obj(id)?;
-            if target.get("productType").and_then(Value::as_string) == Some(APP) {
-                apps.push((id.to_owned(), scalar(target, "name")?));
+            let product = target.get("productType").and_then(Value::as_string);
+            if product == Some(APP)
+                || (include_libraries
+                    && matches!(product, Some(STATIC | DYNAMIC | FRAMEWORK | BUNDLE)))
+            {
+                apps.push((
+                    id.to_owned(),
+                    scalar(target, "name")?,
+                    target
+                        .get("objectID")
+                        .and_then(Value::as_string)
+                        .unwrap_or(id)
+                        .to_owned(),
+                ));
             }
         }
         Ok(apps)
@@ -294,18 +306,64 @@ impl Project {
         };
         let (app, embedded) = self.target(id, build, &mut blockers)?;
         let mut extensions = Vec::new();
-        for child in embedded {
-            let (ext, nested) = self.target(&child, build, &mut blockers)?;
+        let mut xpc_services = Vec::new();
+        let mut helper_apps = Vec::new();
+        let mut identifiers = BTreeSet::from([app.bundle_id.clone()]);
+        let mut locations = BTreeSet::new();
+        for (child, location) in embedded {
+            let (mut child, nested) = self.target(&child, build, &mut blockers)?;
             ensure!(
-                ext.extension && nested.is_empty(),
+                nested.is_empty(),
                 crate::tr!("Estensione annidata non supportata")
             );
-            extensions.push(ext);
+            ensure!(
+                identifiers.insert(child.bundle_id.clone()),
+                "Duplicate embedded bundle identifier {}",
+                child.bundle_id
+            );
+            child.embedded_location = Some(location);
+            ensure!(
+                locations.insert(
+                    child
+                        .bundle_subpath()
+                        .context("Embedded target location missing")?
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                ),
+                "Duplicate embedded product path for {}",
+                child.product
+            );
+            match location {
+                EmbeddedLocation::Extension => {
+                    ensure!(child.extension, "PlugIns requires an application extension");
+                    extensions.push(child);
+                }
+                EmbeddedLocation::Xpc => {
+                    ensure!(
+                        child.xpc_service,
+                        "XPCServices requires an XPC service target"
+                    );
+                    xpc_services.push(child);
+                }
+                EmbeddedLocation::LoginItem | EmbeddedLocation::HelperApp => {
+                    ensure!(
+                        !child.extension
+                            && !child.xpc_service
+                            && child.standalone_extension().is_none(),
+                        "Helper location requires an application target"
+                    );
+                    helper_apps.push(child);
+                }
+            }
         }
         validate_extensions(&app, &extensions)?;
         let mut static_libraries = Vec::new();
         let mut visiting = BTreeSet::new();
-        for consumer in std::iter::once(&app).chain(extensions.iter()) {
+        for consumer in std::iter::once(&app)
+            .chain(&extensions)
+            .chain(&xpc_services)
+            .chain(&helper_apps)
+        {
             for name in &consumer.dependencies {
                 self.library(
                     consumer,
@@ -319,13 +377,17 @@ impl Project {
         }
         for target in std::iter::once(&app)
             .chain(&extensions)
+            .chain(&xpc_services)
+            .chain(&helper_apps)
             .chain(&static_libraries)
         {
             for name in &target.linked_targets {
-                if static_libraries
-                    .iter()
-                    .any(|lib| lib.name == *name && lib.dynamic_framework)
+                if app.standalone_extension().is_none()
+                    && static_libraries
+                        .iter()
+                        .any(|lib| lib.name == *name && lib.dynamic())
                     && !app.embedded_targets.contains(name)
+                    && !target.embedded_targets.contains(name)
                 {
                     blockers.push(crate::tr!(
                         "{}: incorpora {name}.framework nella fase Frameworks di copia dell’app",
@@ -336,6 +398,8 @@ impl Project {
         }
         let package_lock = if std::iter::once(&app)
             .chain(&extensions)
+            .chain(&xpc_services)
+            .chain(&helper_apps)
             .chain(&static_libraries)
             .any(|t| !t.packages.is_empty())
         {
@@ -364,12 +428,15 @@ impl Project {
             None
         };
         Ok(Plan {
+            swift_package: false,
             package_lock,
             static_libraries,
             root: self.root.clone(),
             configuration,
             app,
             extensions,
+            xpc_services,
+            helper_apps,
             blockers,
         })
     }

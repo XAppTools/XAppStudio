@@ -76,14 +76,23 @@ if ($IsWindows) {
     if ($LASTEXITCODE) { throw 'Cannot unpack Swift' }
     $env:PATH = "$swift/$bin" + ':' + $env:PATH
 }
+if ($IsWindows) {
+    $env:SDKROOT = "$base/Platforms/6.4.4/Windows.platform/Developer/SDKs/Windows.sdk"
+    $env:PATH = "$swift;$env:PATH"
+    if (!$env:VCToolsInstallDir) {
+        $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath
+        & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch $Arch -HostArch $Arch -SkipAutomaticLocation
+    }
+}
+& "$PSScriptRoot/../setup-macros.ps1" -SwiftBin "$swift/$bin"
 Set-Content "$work/test.c" 'int main(void) { return 0; }' -Encoding ascii
 & "$swift/$bin/clang$ext" -target arm64-apple-ios16.0 -x c -c -o "$work/test.o" -- "$work/test.c"
 if ($LASTEXITCODE) { throw 'ARM64 Darwin unavailable' }
 & "$PSScriptRoot/../setup-assets.ps1"
 [void][IO.Directory]::CreateDirectory("$work/native/assetkit")
-Copy-Item -LiteralPath "toolchain/assetkit/xactool$ext",'LICENSE','../xactool/README.md' -Destination "$work/native/assetkit"
-Publish-ToolPack swift "$work/native" @("swift/$bin/clang$ext","swift/$bin/llvm-ar$ext","swift/$bin/swift$ext","swift/$bin/swiftc$ext","assetkit/xactool$ext")
-& "$PSScriptRoot/../setup-ibtool.ps1"
+Copy-Item -LiteralPath "dist/$os/toolchain/assetkit/xactool$ext",'LICENSE','../xactool/README.md','../xactool/THIRD-PARTY.txt' -Destination "$work/native/assetkit"
+Publish-ToolPack swift "$work/native" @("swift/$bin/clang$ext","swift/$bin/llvm-ar$ext","swift/$bin/swift$ext","swift/$bin/swiftc$ext","swift/$bin/OpenAppleMacrosServer$ext","assetkit/xactool$ext")
+& "$PSScriptRoot/../setup-xibtool.ps1"
 # Package each compiler with a standalone manifest and lockfile.
 foreach ($crate in 'xactool','xibtool') {
     cargo package --locked --offline --no-verify --manifest-path "../$crate/Cargo.toml" --target-dir "$work/source-package"
@@ -96,17 +105,26 @@ foreach ($crate in 'xactool','xibtool') {
     if ($LASTEXITCODE) { throw "Cannot extract $crate sources" }
 }
 $source = "$work/xibtool"
-$tools = "$work/interfaces/ibtool"
+$tools = "$work/interfaces/xibtool"
 [void][IO.Directory]::CreateDirectory($tools)
-Copy-Item -LiteralPath "toolchain/ibtool/xapp-ibtool$ext",'LICENSE',"$source/LICENSE-Paron" -Destination $tools
+Copy-Item -LiteralPath "dist/$os/toolchain/xibtool/xibtool$ext",'LICENSE',"$source/LICENSE-Paron" -Destination $tools
 tar -cf "$tools/source.tar" -C $source .
 if ($LASTEXITCODE) { throw 'Cannot archive xibtool sources' }
-Publish-ToolPack ibtool (Join-Path $work 'interfaces') @("ibtool/xapp-ibtool$ext",'ibtool/LICENSE','ibtool/LICENSE-Paron','ibtool/source.tar')
+Publish-ToolPack xibtool (Join-Path $work 'interfaces') @("xibtool/xibtool$ext",'xibtool/LICENSE','xibtool/LICENSE-Paron','xibtool/source.tar')
 
 rustup target add aarch64-apple-ios
 if ($LASTEXITCODE) { throw 'Missing Rust iOS target' }
 $sysroot = rustc --print sysroot
 $hostTriple = ((rustc -vV) -match '^host: ') -replace '^host: ',''
+# Check both desktop targets against the same portable Clang and Darwin linker
+# distributed in these archives. The probe has no SDK or system library dependency.
+$darwinLinker = "$sysroot/lib/rustlib/$hostTriple/bin/gcc-ld/ld64.lld$ext"
+foreach ($desktopArch in 'arm64','x86_64') {
+    & "$swift/$bin/clang$ext" -target "$desktopArch-apple-macosx13.0" -c "$work/test.c" -o "$work/$desktopArch-mac.o"
+    if ($LASTEXITCODE) { throw "macOS $desktopArch Clang target unavailable" }
+    & $darwinLinker -arch $desktopArch -platform_version macos 13.0 13.0 -no_adhoc_codesign -e _main -o "$work/$desktopArch-mac" "$work/$desktopArch-mac.o"
+    if ($LASTEXITCODE) { throw "macOS $desktopArch Darwin linker unavailable" }
+}
 $rust = "$work/compiler/rust"
 New-Item -ItemType Directory -Path $rust | Out-Null
 foreach ($part in 'bin','lib','share/doc/rust') {

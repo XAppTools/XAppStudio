@@ -9,20 +9,34 @@ impl Project {
         id: &str,
         build: TargetConfig<'_>,
         blockers: &mut Vec<String>,
-    ) -> Result<(Target, BTreeSet<String>)> {
+    ) -> Result<(Target, BTreeMap<String, EmbeddedLocation>)> {
         let TargetConfig { config, args } = build;
         let target = self.obj(id)?;
         let name = scalar(target, "name")?;
         let product_type = scalar(target, "productType")?;
+        let (destination, _) = args.destination()?;
+        let belongs = |item: &Dictionary| platform_member(item, destination.family());
         let mut settings = BTreeMap::from([
             ("CONFIGURATION".into(), config.to_owned()),
             ("TARGET_NAME".into(), name.clone()),
             ("PROJECT_NAME".into(), self.name.clone()),
-            ("CURRENT_ARCH".into(), "arm64".into()),
-            ("PLATFORM_NAME".into(), "iphoneos".into()),
-            ("EFFECTIVE_PLATFORM_NAME".into(), "-iphoneos".into()),
+            ("CURRENT_ARCH".into(), destination.arch().into()),
+            ("PLATFORM_NAME".into(), destination.sdk().into()),
+            (
+                "EFFECTIVE_PLATFORM_NAME".into(),
+                if destination.mac() {
+                    String::new()
+                } else {
+                    format!("-{}", destination.sdk())
+                },
+            ),
             ("SDK_NAME".into(), config::sdk_name(args)?),
         ]);
+        if destination.mac() {
+            settings.insert("ARCHS_STANDARD".into(), "arm64 x86_64".into());
+            settings.insert("ARCHS_STANDARD_64_BIT".into(), "arm64 x86_64".into());
+            settings.insert("ARCHS".into(), "$(ARCHS_STANDARD)".into());
+        }
         for key in ["SRCROOT", "PROJECT_DIR", "SOURCE_ROOT"] {
             settings.insert(key.into(), self.root.to_string_lossy().replace('\\', "/"));
         }
@@ -50,12 +64,11 @@ impl Project {
             "PROJECT_FILE_PATH".into(),
             self.bundle.to_string_lossy().into_owned(),
         );
-        if out.dynamic_framework && resolve(&out.settings, "MACH_O_TYPE", "mh_dylib")? != "mh_dylib"
-        {
+        if out.dynamic() && resolve(&out.settings, "MACH_O_TYPE", "mh_dylib")? != "mh_dylib" {
             blockers.push(crate::tr!("{}: framework non dinamico", out.name));
         }
         flags(&self.root, &mut out, blockers)?;
-        let mut embedded = BTreeSet::new();
+        let mut embedded = BTreeMap::new();
         // An explicitly filtered link must take precedence over the target's unfiltered list.
         let mut declared: BTreeSet<_> = array(target, "packageProductDependencies")?
             .into_iter()
@@ -78,6 +91,7 @@ impl Project {
                 if !matches!(shell, "/bin/sh" | "sh")
                     || body.trim().is_empty()
                     || out.static_library
+                    || out.dynamic_library
                     || phase
                         .get("dependencyFile")
                         .and_then(Value::as_string)
@@ -89,7 +103,7 @@ impl Project {
                 {
                     blockers.push(crate::tr!("{}: PBXShellScriptBuildPhase non compatibile. Usa sh senza file di dipendenze e con ambito always, solo per app, estensioni e framework",out.name));
                 } else {
-                    if let Err(e) = resources::tool("XAPP_BUILD_SHELL") {
+                    if let Err(e) = resources::tool("XAPP_BUILD_SHELL", destination) {
                         blockers.push(crate::tr!(
                             "{}: PBXShellScriptBuildPhase disabilitata. {e}",
                             out.name
@@ -133,13 +147,52 @@ impl Project {
                 continue;
             }
             if kind == "PBXHeadersBuildPhase" {
+                if out.destination.mac() && out.dynamic_framework {
+                    for file in array(phase, "files")? {
+                        let buildfile = self.obj(file)?;
+                        if !belongs(buildfile)? {
+                            continue;
+                        }
+                        let attributes = buildfile
+                            .get("settings")
+                            .and_then(Value::as_dictionary)
+                            .map(|d| array(d, "ATTRIBUTES"))
+                            .transpose()?
+                            .unwrap_or_default();
+                        let folder = if attributes.contains(&"Public") {
+                            "Headers"
+                        } else if attributes.contains(&"Private") {
+                            "PrivateHeaders"
+                        } else {
+                            continue;
+                        };
+                        let source = self.path(&scalar(buildfile, "fileRef")?)?;
+                        ensure!(
+                            source.is_file(),
+                            "Framework header must be a file: {}",
+                            source.display()
+                        );
+                        let name = source
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .context("Invalid framework header name")?;
+                        file_name(name)?;
+                        ensure!(
+                            out.framework_files
+                                .insert(Path::new(folder).join(name), source.clone())
+                                .is_none(),
+                            "Duplicate framework header {}",
+                            source.display()
+                        );
+                    }
+                }
                 continue;
             }
             for f in array(phase, "files")? {
                 let buildfile = self.obj(f)?;
                 if let Some(product) = buildfile.get("productRef").and_then(Value::as_string) {
                     declared.remove(product);
-                    if ios_member(buildfile)? {
+                    if belongs(buildfile)? {
                         if kind == "PBXFrameworksBuildPhase" {
                             linked.insert(product);
                         } else {
@@ -151,7 +204,7 @@ impl Project {
                     }
                     continue;
                 }
-                if !ios_member(buildfile)? {
+                if !belongs(buildfile)? {
                     continue;
                 }
                 let Some(reference) = buildfile.get("fileRef").and_then(Value::as_string) else {
@@ -173,6 +226,31 @@ impl Project {
                         out.sources.insert(source);
                     }
                     "PBXResourcesBuildPhase" => {
+                        if destination.mac()
+                            && obj.get("sourceTree").and_then(Value::as_string)
+                                == Some("BUILT_PRODUCTS_DIR")
+                        {
+                            let mut resource = None;
+                            for id in self.targets()? {
+                                let child = self.obj(id)?;
+                                if child.get("productReference").and_then(Value::as_string)
+                                    == Some(reference)
+                                    && child.get("productType").and_then(Value::as_string)
+                                        == Some(BUNDLE)
+                                {
+                                    resource = Some(scalar(child, "name")?);
+                                }
+                            }
+                            if let Some(name) = resource {
+                                ensure!(
+                                    !out.static_library && !out.dynamic() && !out.resource_bundle,
+                                    "Embed resource bundles in the main app target"
+                                );
+                                out.dependencies.insert(name.clone());
+                                out.embedded_targets.insert(name);
+                                continue;
+                            }
+                        }
                         if obj.get("isa").and_then(Value::as_string) == Some("PBXVariantGroup") {
                             for child in array(obj, "children")? {
                                 out.resources.insert(self.path(child)?);
@@ -182,6 +260,12 @@ impl Project {
                         }
                     }
                     "PBXFrameworksBuildPhase" => {
+                        let weak = buildfile
+                            .get("settings")
+                            .and_then(Value::as_dictionary)
+                            .map(|d| array(d, "ATTRIBUTES"))
+                            .transpose()?
+                            .is_some_and(|attributes| attributes.contains(&"Weak"));
                         if let Some(proxy) = obj.get("remoteRef").and_then(Value::as_string) {
                             let name = self.proxy(proxy, true, &mut out)?;
                             out.linked_targets.insert(name);
@@ -194,7 +278,7 @@ impl Project {
                                 == Some(reference)
                                 && matches!(
                                     child.get("productType").and_then(Value::as_string),
-                                    Some(STATIC | FRAMEWORK)
+                                    Some(STATIC | FRAMEWORK | DYNAMIC)
                                 )
                             {
                                 local_lib = Some(scalar(child, "name")?);
@@ -215,7 +299,14 @@ impl Project {
                                 .and_then(|p| p.to_str())
                                 .context(crate::tr!("Nome framework non valido"))?;
                             file_name(framework)?;
-                            out.frameworks.insert(framework.into());
+                            if weak {
+                                out.flags
+                                    .entry("OTHER_LDFLAGS".into())
+                                    .or_default()
+                                    .extend(["-weak_framework".into(), framework.into()]);
+                            } else {
+                                out.frameworks.insert(framework.into());
+                            }
                         } else if path.ends_with(".xcframework")
                             || path.ends_with(".framework")
                             || path.ends_with(".dylib")
@@ -225,7 +316,11 @@ impl Project {
                             if obj.get("sourceTree").and_then(Value::as_string) == Some("SDKROOT") {
                                 out.libraries.insert(PathBuf::from(&path));
                             } else {
-                                out.libraries.insert(self.path(reference)?);
+                                let library = self.path(reference)?;
+                                if destination.mac() && path.ends_with(".a") {
+                                    crate::commands::build::verify_archive(&library, destination)?;
+                                }
+                                out.libraries.insert(library);
                             }
                         } else {
                             blockers
@@ -237,10 +332,58 @@ impl Project {
                             .get("dstSubfolderSpec")
                             .and_then(Value::as_string)
                             .unwrap_or("");
-                        let custom_path = phase
+                        let destination_path = phase
                             .get("dstPath")
                             .and_then(Value::as_string)
-                            .is_some_and(|p| !p.is_empty());
+                            .unwrap_or_default();
+                        let custom_path = !destination_path.is_empty();
+                        if out.destination.mac() {
+                            let location = match (destination, destination_path) {
+                                ("16", "$(CONTENTS_FOLDER_PATH)/XPCServices")
+                                | ("1", "Contents/XPCServices") => Some(EmbeddedLocation::Xpc),
+                                ("1", "Contents/Library/LoginItems") => {
+                                    Some(EmbeddedLocation::LoginItem)
+                                }
+                                ("1", "Contents/Helpers") => Some(EmbeddedLocation::HelperApp),
+                                _ => None,
+                            };
+                            if let Some(location) = location {
+                                ensure!(
+                                    !out.extension
+                                        && !out.xpc_service
+                                        && !out.dynamic()
+                                        && !out.static_library
+                                        && !out.resource_bundle,
+                                    "Embed XPC services and helper apps in the main application target"
+                                );
+                                let product = if location == EmbeddedLocation::Xpc {
+                                    XPC
+                                } else {
+                                    APP
+                                };
+                                let mut found = false;
+                                for other in self.targets()? {
+                                    let child = self.obj(other)?;
+                                    if child.get("productReference").and_then(Value::as_string)
+                                        == Some(reference)
+                                        && child.get("productType").and_then(Value::as_string)
+                                            == Some(product)
+                                    {
+                                        ensure!(
+                                            embedded
+                                                .insert(other.to_owned(), location)
+                                                .is_none_or(|previous| previous == location),
+                                            "Embedded target has conflicting destinations"
+                                        );
+                                        found = true;
+                                    }
+                                }
+                                if !found {
+                                    blockers.push(format!("{}: unsupported embedded product {reference} at {destination_path}", out.name));
+                                }
+                                continue;
+                            }
+                        }
                         if destination == "10" && !custom_path {
                             let mut built = None;
                             if let Some(proxy) = obj.get("remoteRef").and_then(Value::as_string) {
@@ -250,8 +393,10 @@ impl Project {
                                     let child = self.obj(id)?;
                                     if child.get("productReference").and_then(Value::as_string)
                                         == Some(reference)
-                                        && child.get("productType").and_then(Value::as_string)
-                                            == Some(FRAMEWORK)
+                                        && child
+                                            .get("productType")
+                                            .and_then(Value::as_string)
+                                            .is_some_and(|ty| matches!(ty, FRAMEWORK | DYNAMIC))
                                     {
                                         built = Some(scalar(child, "name")?);
                                     }
@@ -259,7 +404,10 @@ impl Project {
                             }
                             if let Some(name) = built {
                                 ensure!(
-                                    !out.extension && !out.static_library && !out.dynamic_framework,
+                                    (out.destination.mac() || !out.extension)
+                                        && !out.static_library
+                                        && !out.dynamic()
+                                        && !out.resource_bundle,
                                     crate::tr!("Incorpora i framework nel target app")
                                 );
                                 out.dependencies.insert(name.clone());
@@ -292,7 +440,14 @@ impl Project {
                                 == Some(reference)
                                 && child.get("productType").and_then(Value::as_string) == Some(EXT)
                             {
-                                embedded.insert(other.to_owned());
+                                ensure!(
+                                    embedded
+                                        .insert(other.to_owned(), EmbeddedLocation::Extension)
+                                        .is_none_or(
+                                            |previous| previous == EmbeddedLocation::Extension
+                                        ),
+                                    "Embedded target has conflicting destinations"
+                                );
                                 found = true;
                             }
                         }
@@ -311,12 +466,12 @@ impl Project {
             let edge = self.obj(dep)?;
             if let Some(product) = edge.get("productRef").and_then(Value::as_string) {
                 declared.remove(product);
-                if ios_member(edge)? {
+                if belongs(edge)? {
                     linked.insert(product);
                 }
                 continue;
             }
-            if !ios_member(edge)? {
+            if !belongs(edge)? {
                 continue;
             }
             let other = self.obj(dep)?.get("target").and_then(Value::as_string);
@@ -330,13 +485,13 @@ impl Project {
                 let child = self.obj(id)?;
                 if matches!(
                     child.get("productType").and_then(Value::as_string),
-                    Some(STATIC | FRAMEWORK)
+                    Some(STATIC | FRAMEWORK | DYNAMIC | BUNDLE)
                 ) {
                     out.dependencies.insert(scalar(child, "name")?);
                     continue;
                 }
             }
-            if !other.is_some_and(|d| embedded.contains(d)) {
+            if !other.is_some_and(|d| embedded.contains_key(d)) {
                 blockers.push(crate::tr!(
                     "{}: dipendenza target non supportata {dep}",
                     out.name
@@ -345,7 +500,7 @@ impl Project {
         }
         for id in linked.into_iter().chain(declared) {
             let product = self.obj(id)?;
-            if !ios_member(product)? {
+            if !belongs(product)? {
                 continue;
             }
             let mut product_name = scalar(product, "productName")?;
@@ -366,7 +521,7 @@ impl Project {
                 for key in array(self.obj(&self.main)?, "packageReferences")? {
                     let package = self.obj(key)?;
                     if let Some(name) = product.get("packageName").and_then(Value::as_string)
-                        && !packages::identity(package)?.eq_ignore_ascii_case(name)
+                        && !packages::identity(&self.root, package)?.eq_ignore_ascii_case(name)
                     {
                         continue;
                     }
@@ -428,7 +583,7 @@ impl Project {
                 {
                     for (path, _) in filters {
                         let platforms = array(filters, path)?;
-                        if !platforms.is_empty() && !platforms.contains(&"ios") {
+                        if !platforms.is_empty() && !platforms.contains(&destination.family()) {
                             excluded.insert(PathBuf::from(path));
                         }
                     }
@@ -487,20 +642,25 @@ impl Project {
         out.file_flags.retain(|p, _| out.sources.contains(p));
         resources::plan(&mut out, blockers);
         if out.has_plugins()
-            && (out.dynamic_framework
-                || out.static_library
-                || out.sources.iter().any(|file| {
-                    suffix(file) != "swift" || file.file_name().is_some_and(|s| s == "main.swift")
-                })
-                || !out.headers.is_empty()
-                || !out.linked_targets.is_empty()
-                || !out.framework_dirs.is_empty()
-                || !out.include_dirs.is_empty()
-                || !out.file_flags.is_empty())
+            && (!out.swift()
+                || out
+                    .sources
+                    .iter()
+                    .any(|file| file.file_name().is_some_and(|s| s == "main.swift")))
         {
-            blockers.push(crate::tr!("{}: i plugin di build SwiftPM nel progetto richiedono un'app o estensione Swift con @main, senza header, flag per file, moduli Xcode collegati o percorsi di ricerca personalizzati",out.name));
+            blockers.push(format!("{}: SwiftPM build plugins require Swift library sources or an @main entry point. Rename main.swift and use @main for apps.",out.name));
         }
-        if out.sources.is_empty() {
+        if out.resource_bundle {
+            ensure!(
+                out.sources.is_empty()
+                    && out.packages.is_empty()
+                    && out.linked_targets.is_empty()
+                    && out.frameworks.is_empty()
+                    && out.libraries.is_empty(),
+                "{}: resource bundle must contain resources only",
+                out.name
+            );
+        } else if out.sources.is_empty() && !out.package_entry() {
             blockers.push(crate::tr!("{}: nessun sorgente", out.name));
         }
         for path in &out.sources {
@@ -515,13 +675,6 @@ impl Project {
             && !resolve(&out.settings, "ASSETCATALOG_COMPILER_APPICON_NAME", "")?.is_empty()
         {
             blockers.push(crate::tr!("{}: catalogo icone assente", out.name));
-        }
-        for path in &out.resources {
-            if suffix(path) == "xcstrings"
-                && let Err(error) = super::super::strings::tables(path)
-            {
-                blockers.push(format!("{}: {error:#}", path.display()));
-            }
         }
         Ok((out, embedded))
     }
@@ -573,6 +726,7 @@ fn scan_group(base: &Path, folder: &Path, rules: &Membership, out: &mut Target) 
                     | "nib"
                     | "storyboardc"
                     | "icon"
+                    | "iconset"
                     | "xcdatamodeld"
                     | "bundle"
                     | "framework"
@@ -597,11 +751,11 @@ fn scan_group(base: &Path, folder: &Path, rules: &Membership, out: &mut Target) 
     Ok(())
 }
 
-fn ios_member(item: &Dictionary) -> Result<bool> {
+fn platform_member(item: &Dictionary, platform: &str) -> Result<bool> {
     let filters = array(item, "platformFilters")?;
     Ok(item
         .get("platformFilter")
         .and_then(Value::as_string)
-        .is_none_or(|v| v == "ios")
-        && (filters.is_empty() || filters.contains(&"ios")))
+        .is_none_or(|v| v == platform)
+        && (filters.is_empty() || filters.contains(&platform)))
 }

@@ -1,4 +1,4 @@
-# Build an iOS app
+# Build an Apple application
 
 [← XAppStudio](../README.md)
 
@@ -8,8 +8,8 @@ Open **XAppStudio** and select **Build project**. If the SDK is missing, [set up
 
 | Input | Output | Requirements |
 | --- | --- | --- |
-| .xcodeproj, .xcworkspace | Plan or IPA | Projects with supported targets and phases. |
-| Package.swift and xtool.yml | Plan or IPA | Compilation requires SwiftPM and an iOS SDK. |
+| .xcodeproj, .xcworkspace | Plan, IPA or .app | Projects with supported targets and phases. |
+| Package.swift and xtool.yml | Plan, IPA or .app | Compilation requires SwiftPM and an SDK for the selected platform. |
 | xapp.json | iPhone IPA | A working project build command for your system. |
 | .csproj with Generate local IPA | ARM64 IPA | .NET 11 iOS app with CoreCLR. Use --component ios or specify a new file with --output. |
 | .csproj, .sln, .slnx | .NET output in artifacts\bin | The project’s .NET SDK. For the ios-arm64 runtime, check the box in the GUI or use --component managed. |
@@ -19,6 +19,20 @@ Open **XAppStudio** and select **Build project**. If the SDK is missing, [set up
 Builds start from source without a base IPA. For Xcode and xtool projects, select **Analyze** before building. Drag in an .xcodeproj or .xcworkspace container or select project.pbxproj, project.xcproj, contents.xcworkspacedata, Package.swift or xtool.yml. Specify a target if there are multiple apps. The GUI and CLI use the same Rust engine.
 
 See [Run the CLI examples](installation.md#run-the-cli-examples) for Windows and Linux paths.
+
+See [Developer tools](developer-tools.md) for VS Code, project generation, SDK management and unsigned macOS builds.
+
+## Build and install from the CLI
+
+Use a native Windows or Linux terminal. Sign in with a local Apple ID session and [pair the iPhone](iphone.md#usb-pairing-and-debugging). Use a trusted project and an extracted device SDK. Replace the sample paths and UDID.
+
+```sh
+xapp-signer build Daily/xtool.yml --sdk /path/to/iPhoneOS.sdk --output Daily.ipa
+xapp-signer dev Daily/xtool.yml --sdk /path/to/iPhoneOS.sdk --udid DEVICE_UDID --launch
+xapp-signer dev Sample.xcodeproj --target Example --sdk /path/to/iPhoneOS.sdk
+```
+
+With no project argument, `dev` reads `xtool.yml` in the current folder. By default, it builds a temporary IPA, signs it with Apple ID, registers the device if needed and installs the app. Use `--preserve-capabilities` to check the original requests. Add `--launch` to start the signed bundle on the same phone. If the launch fails, the app stays installed. For automatic certificate issuance and registration with a team key, see [API key signing](developer-tools.md#app-store-connect). See [USB commands](iphone.md#launch-or-uninstall-from-the-cli).
 
 ## iOS 27 and xtool projects
 
@@ -31,9 +45,60 @@ xapp-signer.exe build .\Daily\Package.swift --sdk D:\SDK\iPhoneOS27.2.sdk --outp
 xapp-signer.exe inspect .\Daily.ipa
 ~~~
 
-Replace the sample paths and identifiers. You can omit --widget, --app-group and --healthkit. The project uses the [xtool v1 schema](https://github.com/xtool-org/xtool/blob/main/Sources/PackLib/PackSchema.swift). The engine reads bundleID or orgID, product, infoPath, entitlementsPath, resources and extensions. List local files or directories under resources. If the plist specifies UILaunchStoryboardName, the engine keeps the storyboard and omits the automatic launch screen. For iconPath, use a 1024 × 1024 PNG. XAppStudio prepares a temporary catalog and uses xactool for xtool too.
+Replace the sample paths and identifiers. You can omit --widget, --app-group and --healthkit. The project uses the [xtool v1 schema](https://github.com/xtool-org/xtool/blob/2.0.0-beta.6/Sources/XToolSupport/PackSchema.swift). The engine reads bundleID or orgID, product, infoPath, entitlementsPath, resources and extensions. List local files or directories under resources. If the plist specifies UILaunchStoryboardName, the engine keeps the storyboard and omits the automatic launch screen. For iconPath, use a 1024 × 1024 PNG. XAppStudio prepares a temporary catalog and uses xactool for xtool too.
 
 Analyzing xtool.yml does not run Package.swift. Analysis requires product or --target and leaves minimum set to null if you omit --ios-version. The build runs SwiftPM, resolves automatic or static library products and reads the iOS version from Package.swift. It can infer the name of a single product. Each product builds in isolation. Manifests, plugins and dependencies can run code and access the network. Open only trusted projects.
+
+## Schemes and target triples
+
+Use **Xcode scheme** and **Target triple** on the project page or pass `--scheme` and `--triple`. Use a matching SDK and a new output path.
+
+```sh
+xapp-signer build Sample.xcworkspace --scheme Daily --configuration Release --plan --json
+xapp-signer build Sample.xcworkspace --scheme Daily --triple arm64-apple-ios17.0 --sdk /path/to/iPhoneOS.sdk --output Daily.ipa
+xapp-signer build Sample.xcodeproj --scheme Daily --triple x86_64-apple-ios17.0-simulator --sdk /path/to/iPhoneSimulator.sdk --output DailySim.app
+xapp-signer build Desktop.xcodeproj --scheme Desktop --triple arm64-apple-macosx13.0 --sdk /path/to/MacOSX.sdk --output Desktop.app
+```
+
+XAppStudio reads shared and user schemes from the workspace and its projects. It selects the launch product or an application marked for running in the build action. The launch configuration applies unless you pass `--configuration`. The reader does not execute scheme actions. For multiple schemes, choose a name or use `--target` to select an application directly. A single scheme is automatic when you omit both options.
+
+To select an Xcode container from `xtool.yml`, use a path inside the manifest directory. The CLI scheme overrides the manifest scheme. If you omit `project`, XAppStudio uses Package.swift when available. Otherwise it looks for a single workspace, then a single project.
+
+```yaml
+version: 1
+project: Sample.xcworkspace
+scheme: Daily
+```
+
+Device builds use ARM64. Simulator and macOS builds accept `arm64` or `x86_64`. Simulator builds require a new `.app` path. Desktop builds also accept `universal-apple-macosx` and a `.zip` output. Use `dev` only for an iPhone. Omit the triple version to use the project's deployment target. For iOS, a version in the triple must agree with `--ios-version`. For macOS, use the triple version, `--macos-version` or `MACOSX_DEPLOYMENT_TARGET`. The explicit triple version must agree with `--macos-version` when both are set.
+
+## Build native macOS applications
+
+Select a macOS application target or runnable scheme. Use an authorized MacOSX.sdk, Developer directory or Xcode.app with compatible Swift and LLVM tools. Select the desktop SDK independently of the iPhone SDK. Use `tools select-macos` to save a desktop selection. The ARM64 deployment target must be at least macOS 11.0.
+
+```sh
+xapp-signer build Desktop.xcodeproj --scheme Desktop --triple arm64-apple-macosx13.0 --sdk /path/to/MacOSX.sdk --plan --json
+xapp-signer build Desktop.xcodeproj --scheme Desktop --triple x86_64-apple-macosx13.0 --sdk /path/to/MacOSX.sdk --output DesktopIntel.app
+xapp-signer build Desktop.xcodeproj --scheme Desktop --triple universal-apple-macosx13.0 --sdk /path/to/MacOSX.sdk --mac-signing ad-hoc --output Desktop.zip --json
+```
+
+In the GUI, select the Apple destination or enter the target triple. Enter the minimum macOS version, desktop SDK and new output path on the project page. Select a signing mode. For certificate signing, use one local PKCS#12 identity. Set `XAPP_MAC_P12_PASSWORD` before starting XAppStudio if required. See [desktop signing options](signing.md#sign-a-macos-application).
+
+The engine plans each architecture independently, resolves a common SDK for universal builds and stages all products before publication. It validates the Mach-O platform, architecture, minimum deployment version and SDK version. It places the app executable in `Contents/MacOS` and resources in `Contents/Resources`. It assembles matching unsigned Mach-O slices in a FAT container and signs only after assembly. The ZIP export records Unix permissions and relative symbolic links. Build versioned frameworks on a filesystem that supports symbolic links. Some Windows volumes require Developer Mode or administrator rights to create links.
+
+| Product or resource | Current coverage |
+| --- | --- |
+| Native C-family and Swift app targets | ARM64 and Intel destinations. SwiftUI and AppKit compile and link with an authorized SDK. SwiftUI and programmatic AppKit fixture launches passed on macOS. |
+| Xcode workspaces, SwiftPM and static dependency libraries | Shared planner and linker. SwiftPM requires a working host build backend. The LocalizedPackage fixture compiled and linked for ARM64, Intel and universal output with native Windows process access, Swift 6.4.4 and macOS SDK 27.3. |
+| Dynamic libraries, frameworks and resource bundles | Standalone unsigned and embedded products, static archives and compatible XCFramework slices. Versioned frameworks preserve relative symbolic links. Resource bundles may contain resources without executable code. |
+| Application extensions | Desktop extension layout and runpaths. Classic PBX and JSON copy phases also support XPC services and login-item or Contents/Helpers applications. Nested code is signed before the main app. |
+| Desktop assets and icons | xactool macOS catalogs, desktop variants, ICNS and supported Icon Composer structures. Verify decoded images and runtime selection on macOS. |
+| AppKit interface documents | Supported keyed XIB graphs and modern storyboard packages for menus, window controllers and standalone view controllers. The compiler reports unsupported objects and relationships. |
+| Metal | Select the requested deployment triple. Probe the selected host tools before compiling. Use a compatible precompiled metallib where no native compiler is available. |
+| Universal output | FAT32 or FAT64 for two matching Mach-O slices. Static archives use LLVM lipo. Differing architecture-dependent resources and signed input slices are rejected. |
+| Signing | Unsigned, ad hoc or local identity with main and nested target entitlements. Secure timestamps require explicit opt-in. |
+
+Arbitrary nested helper graphs, standalone Swift archive module distribution, comprehensive AppKit object coverage and general storyboard segues and external references require additional work. See the [integration fixtures](../crates/studio/tests/fixtures/macos/README.md) for executable SwiftUI, AppKit, localized package, asset and framework examples and the macOS validation procedure.
 
 ## Classic Xcode and Xcode 27
 
@@ -44,11 +109,11 @@ xapp-signer.exe build .\Demo.xcodeproj --target Demo --ios-version 27.0 --sdk D:
 
 Without --ios-version, the engine keeps each target’s minimum version. The option changes the minimum for all products without installing an SDK. To support iOS 27.0 too, set the minimum to 27.0 or lower and check the availability of newer APIs in your code.
 
-The GUI and CLI read OpenStep `project.pbxproj` and the [Xcode 27 JSON format](https://github.com/apple/xcode-project-format) in project.xcproj. The reader accepts JSON5 syntax, including comments and trailing commas. Keep only one format in an .xcodeproj container. A workspace can contain multiple projects. Select an app with --target. Without --configuration, the engine uses the project’s default configuration or Release if none is set.
+The GUI and CLI read OpenStep `project.pbxproj` and the [Xcode 27 JSON format](https://github.com/apple/xcode-project-format) in project.xcproj. The reader accepts JSON5 syntax, including comments and trailing commas. Keep only one format in an .xcodeproj container. A workspace can contain multiple projects. Select an app with --target. Without a scheme or --configuration, the engine uses the project’s default configuration or Release if none is set.
 
 - The plan resolves groups, synchronized folders, membership exceptions, iOS filters, localized files and references by path or ID. It reads project and target settings, local .xcconfig files, #include, #include? and $(inherited). It accepts config, sdk, arch, variant and platform conditions. Keep paths under the project root.
 - The build compiles required static library targets before extensions and the app. It uses supported headers, per-source options and linker options. For local .xcframework bundles, it selects the ARM64 iOS device library. Use the Frameworks phase to link it. To embed a dynamic framework or single-architecture iOS .dylib, use the copy phase with Frameworks as the destination. For extensions, use PlugIns.
-- The engine converts .xcstrings 1.0 and 1.1 tables with simple translations to binary .strings files per language. It reports unsupported variants and substitutions.
+- Use .xcstrings 1.0 or 1.1. The engine writes binary .strings files per language. It writes integer plural rules, named plural substitutions and device variants to .stringsdict. Include an other form for each plural. Specify the integer format in the key or the other form. Unsupported variations stop the build.
 - The `.xcassets` compiler [xactool](../../xactool/README.md) generates Assets.car, PNG icons, metadata and symbols. It supports colors, PNG, TIFF, JPEG, HEIF, SVG, single-page PDFs, simple data sets, Metal textures, cube maps and ARKit reference groups. For alternate icons, use `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` or `ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS`.
 - The Rust compiler processes `.icon` packages and SVG symbol sets on Windows too. It generates layered icons, standalone PNGs and vector glyphs for SF Symbols templates. Set `ENABLE_ON_DEMAND_RESOURCES = YES` to embed tagged catalog assets in the app. Use `ON_DEMAND_RESOURCES_INITIAL_INSTALL_TAGS` and `ON_DEMAND_RESOURCES_PREFETCH_ORDER` to set priorities. Set `ASSET_PACK_MANIFEST_URL_PREFIX` only if you host the packs. For Messages, include `.xcstickers` in the resources of a supported executable target. A sticker-only extension without an executable needs a separate build procedure. Use `ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME` for a legacy launch image set. SpriteKit atlases ship as `.atlasc` directories by default. Set `ASSETCATALOG_COMPILER_OPTIMIZATION = space` to pack the sheets in the CAR. Set both `ENABLE_ONLY_ACTIVE_RESOURCES` and `BUILD_ACTIVE_RESOURCES_ONLY` to `YES` to pass active device filters to the compiler. See [asset selection](../../xactool/README.md#asset-selection) for supported profiles. Use `ASSETCATALOG_COMPILER_INCLUDED_LANGUAGES` to select locales and `ASSETCATALOG_COMPILER_STICKER_PACK_STRINGS` for `Pack:it:Labels.strings` entries. Check the [supported effects and resource types](../../xactool/README.md#limitations).
 - For OpenStep and Xcode 27, you can link static libraries and dynamic frameworks from another .xcodeproj under the project root. Use PBX target and product proxies. For JSON, use `remoteTarget` and `imported-products`. Map `target-id` to the target and `product-id` to the product reference in the external project. Library names must be unique. For a framework built from source, also add a copy phase targeting the app’s Frameworks directory. The plan lists these products in dynamic_frameworks. The engine uses @rpath and checks the Mach-O type. It does not automatically generate public headers or module maps.
@@ -65,16 +130,16 @@ For Xcode and xtool, you can supply .storyboardc, .nib, .mom, .momd, .metallib a
 | --- | --- | --- |
 | Asset catalogs | XAPP_ACTOOL | Assets.car, icons and metadata |
 | Storyboard and XIB | XAPP_IBTOOL | .storyboardc and .nib |
-| Core Data | XAPP_MOMC | .mom and .momd |
+| Core Data | XAPP_MOMC (optional) | .mom and .momd |
 | Metal | XAPP_METAL and XAPP_METALLIB | default.metallib per target |
 | Core ML | XAPP_COREMLC (optional) | .mlmodelc |
 
 For release packages, see [Build tools](installation.md#build-tools). For source builds, follow the [xactool and xibtool setup instructions](development.md#interface-builder).
 
 - [xibtool](../../xibtool/README.md) compiles UIKit XIB files, multi-scene storyboards, launch screens and Flutter Main.storyboard. See [iOS resource compiler coverage](ios-resource-compilers.md) for tested features and limitations.
-- The CLI and GUI include the [xcoreml](../../xcoreml) Rust compiler. Use `XAPP_COREMLC` only to select an external compiler. The built-in compiler accepts ML Program in `.mlmodel` and `.mlpackage` files. Include external weights in the package. For older NeuralNetwork models, supply `.mlmodelc`.
-- For Metal, install [Metal Developer Tools for Windows](https://developer.apple.com/metal/tools/). The engine searches for `metal.exe` and `metallib.exe` in the `bin` and `ios\bin` directories under `%ProgramFiles%\Metal Developer Tools`. For other installations, set both variables. The build checks the output library’s MTLB signature.
-- Core Data requires a compiler compatible with `momc INPUT OUTPUT`. XAppStudio includes no Core Data compiler for Windows. Alternatively, export `.mom` or `.momd` from Xcode and include the product in resources.
+- The CLI and GUI include the [xcoreml](../../xcoreml) Rust compiler. Use `XAPP_COREMLC` only to select an external compiler. The built-in compiler accepts ML Programs and [selected specification archives](../../xcoreml/README.md#specification-archives) in `.mlmodel` and `.mlpackage` files. Include external weights in the package. For older NeuralNetwork models, supply `.mlmodelc`.
+- For Metal, install [Metal Developer Tools for Windows](https://developer.apple.com/metal/tools/). The engine searches for `metal.exe` and `metallib.exe` in the `bin`, `ios\bin` and `macos\bin` directories under `%ProgramFiles%\Metal Developer Tools`. For other installations, set both variables. Every build recompiles Metal sources with their headers. Generated AIR files and generated or precompiled Metal libraries must match the destination and deployment version. The validation checks the library sections and embedded LLVM module triples.
+- The built-in Core Data compiler reads `.xcdatamodel` and `.xcdatamodeld` directories. Set `XAPP_MOMC` to select an external compiler compatible with `momc INPUT OUTPUT`. See [Core Data coverage](ios-resource-compilers.md#core-data).
 
 Resource compilation is experimental. Supply generated model classes separately. Verify loading and behavior on an iPhone before distributing the app.
 
@@ -87,10 +152,10 @@ The plan reads project.pbxproj or project.xcproj references without downloading 
 - Select **Build** only for trusted projects and dependencies. SwiftPM can run manifest and plugin code and use the network. Resolving packages requires neither xtool.yml nor an Apple account.
 - Use local packages under the project root or HTTPS Git repositories without credentials in the URL. Specify a revision, branch, exact version, range or update up to the next major or minor version. For multiple sources, identify the package for each product.
 - XAppStudio looks for xcshareddata/swiftpm/Package.resolved first in the selected workspace, then in the project’s project.xcworkspace. It uses a temporary copy with --only-use-versions-from-resolved-file. If the file is missing, SwiftPM resolves constraints during the build and leaves the original project intact.
-- The engine generates a temporary package for products required by apps, libraries and extensions. SwiftPM resolves transitive dependencies, compiles for iPhone ARM64 and produces a static library. The engine passes headers, module maps and Swift modules to compilers, links the archive and copies .bundle resources. It reuses the build for identical products with the same minimum version and extension constraints.
-- The Debug configuration uses debug. Other configurations use release. The toolchain verified on Windows uses Swift 6.4.4, Git and llvm-ar. SwiftPM requires the --build-system native backend. Swift 6.4.4 reports it as deprecated. The default swiftbuild backend failed to recognize iphoneos in local tests.
+- The engine generates a temporary package for products required by apps, libraries and extensions. SwiftPM resolves transitive dependencies, compiles for the selected destination and produces a static library. The engine passes headers, module maps and Swift modules to compilers, links the archive and copies .bundle resources. It reuses the build for identical products with the same minimum version and extension constraints.
+- The Debug configuration uses debug. Other configurations use release. The toolchain verified on Windows uses Swift 6.4.4, Git and llvm-ar. The dependency bridge uses the native SwiftPM backend to read the Clang import paths from its build plan. Swift 6.4.4 reports this backend as deprecated.
 - The temporary Swift 6.1 manifest preserves explicit traits, including an empty list. SwiftPM handles Windows-compatible package plugins.
-- To attach a plugin to an Xcode target, use the `plugin:Name` product in OpenStep or a `build-tool-plugin` dependency in JSON. Use Swift apps or extensions with `@main`. SwiftPM receives a copy of the module sources and asset symbols. The plugin must implement `BuildToolPlugin` for Windows. Plugins that depend on XcodeProjectPlugin, original project files or macOS tools require Xcode. This workflow does not support mixed sources, bridging headers, per-file options, linked Xcode modules or custom search paths.
+- To attach a plugin to an Xcode target, use the `plugin:Name` product in OpenStep or a `build-tool-plugin` dependency in JSON. Use Swift sources and an `@main` entry for apps. SwiftPM receives the Swift files and generated asset symbols for the consuming target. Clang compiles C-family files separately with their per-file flags. SwiftPM receives resolved search paths, bridging headers and the build directory for sibling modules. Use a `BuildToolPlugin` that runs on the host. A plugin that depends on XcodeProjectPlugin, original project files or macOS-only tools requires Xcode. Keep `main.swift` out of plugin targets.
 - Use automatic or static library products. XAppStudio links SwiftPM framework libraries and embeds dynamic frameworks and ARM64 iPhone .dylib files in the products directory. Specify any required system frameworks and libraries in the Xcode target. Swift sources and Apple APIs require an iPhoneOS SDK and compatible modules.
 
 ## Set up iPhoneOS 27 on Windows
@@ -118,13 +183,19 @@ Standalone C and Objective-C builds use Clang and Rust’s Mach-O linker. Withou
 
 SwiftUI, WidgetKit and HealthKit require an iPhoneOS device SDK and compatible Swift modules for iOS. [Xcode 27.3](https://developer.apple.com/documentation/xcode-release-notes/xcode-27_3-release-notes) includes iOS 27.3 and Swift 6.4. When XAppStudio detects the Xcode resource directory next to the SDK, it passes it to swiftc with `-resource-dir` and to SwiftPM through `-Xswiftc`. Swift for Windows alone can read the manifest and check syntax. On Windows x64, the linker receives the platform, minimum version, SDK version and SDK path directly. It also uses Xcode’s libclang_rt.ios.a when available. Builds with Swift 6.4.4 and SDK 27.3 produced UIKit and SwiftUI IPAs, including the xtool template with HealthKit, widget and icon. Checks covered Mach-O files and entitlements. Launching on an iPhone requires a valid signature and profiles and remains unverified.
 
-For compiler plugins, set XAPP_SWIFT_PLUGINS to one or more trusted absolute directory paths, separated by semicolons on Windows. The build passes each directory to swiftc with -plugin-path. Planning loads no plugins. A macro may require a macOS-only plugin. For example, with this toolchain, the HealthKit template uses State(initialValue:) directly because the @State macro requires SwiftUIMacros. The module import test does not run app macros.
+### Swift compiler macros
+
+Use a trusted host plugin. Macro executables run on the build computer. Planning does not load them. The Swift tool pack includes [OpenAppleMacros v1.5.0](https://github.com/xtool-org/OpenAppleMacros/tree/v1.5.0). The compiler and editor use OpenAppleMacrosServer beside the selected Swift tool. This enables SwiftData declarations such as `@Model`, `@Attribute`, `@Transient` and `@Relationship`. Import both SwiftData and SwiftUI to use `@Query`. The build enables Swift cross-import overlays. Use a compatible SDK and deployment target. The server implements a subset of Apple macros. It does not supply the SwiftData framework.
+
+For a custom toolchain, see [Build the macro server](development.md#build-the-macro-server). Set `XAPP_SWIFT_MACROS` to replace the bundled server. Give each executable an absolute path followed by `#ModuleName,AnotherModule`. Use each module name once. Set `XAPP_SWIFT_PLUGINS` to add absolute plugin directories or host libraries. Separate paths with semicolons on Windows and colons on Linux. For example, in PowerShell, use `$env:XAPP_SWIFT_MACROS = 'C:\Tools\MyServer.exe#MyMacros'`.
 
 | Setting | Purpose |
 | --- | --- |
 | --sdk or SDKROOT | iPhoneOS.sdk directory containing SDKSettings.json, UIKit and libSystem.tbd. The explicit path takes precedence. |
 | XAPP_SWIFT_SDK | Identifier of an iOS Swift SDK already configured in SwiftPM. Used when neither an explicit SDK path nor SDKROOT is set. |
 | XAPP_SWIFT, XAPP_SWIFTC | Paths to swift.exe and swiftc.exe. |
+| XAPP_SWIFT_MACROS | Host executables and module names for [compiler macros](#swift-compiler-macros). |
+| XAPP_SWIFT_PLUGINS | Additional trusted plugin directories or host libraries. |
 | XAPP_CC | Path to Clang for ARM64 Darwin. |
 | XAPP_AR | Path to llvm-ar.exe for Darwin static libraries. |
 | XAPP_ACTOOL | Path to the iOS catalog compiler. Takes precedence over the local binary and PATH. |
@@ -144,11 +215,11 @@ In release builds, XAppStudio attempts to install a missing iOS workload in its 
 
 For storyboards and XIB files, use the MSBuild `InterfaceDefinition` item. The .NET 11 iOS template already includes `LaunchScreen.storyboard`. For Windows setup and `XAPP_IBTOOL`, see [Resources that require a compiler](#resources-that-require-a-compiler). The GUI and CLI preserve `.lproj` localizations. If the plist specifies `UILaunchStoryboardName`, the bundle must contain the compiled storyboard with the initial controller’s NIB. If you supply a compiled storyboard, include the `.storyboardc` files as bundle resources and remove the corresponding source from `InterfaceDefinition`.
 
-The compiler selects a single net11.0-ios target, uses Release and the dynamic registrar and links the CoreCLR runtime for ios-arm64. Startup code initializes the registrar before UIKit registers the app delegate. The linker includes native Xamarin bindings that .NET looks up by name in `__Internal`, such as `xamarin_UIApplicationMain`. The compiler reads Info.plist, BundleResource, Content, NativeReference and bindings with a manifest in .resources.zip. It selects device libraries from XCFrameworks and uses the project-generated catalog or ImageAsset items.
+The compiler selects a single net11.0-ios target, uses Release and the dynamic registrar and links the CoreCLR runtime for ios-arm64. Startup code initializes the registrar before UIKit registers the app delegate. The linker includes native Xamarin bindings that .NET looks up by name in `__Internal`, such as `xamarin_UIApplicationMain`. The compiler reads Info.plist, BundleResource, Content, NativeReference and bindings with a manifest in .resources.zip. It selects device libraries from XCFrameworks and uses the project-generated catalog or ImageAsset items. It uses AppIcon or the XSAppIconAssets plist entry to select the app icon. Bundle resources use LogicalName or Link and the configured AppBundleResourcePrefix. The compiler links frameworks and weak frameworks declared in native references and bindings. It uses the native libraries selected by NuGet for ios-arm64 and locates them in the restore package folders. It reports unsupported native linker flags.
 
 If CoreLib contains ReadyToRun code, the compiler compares it with CoreLib in the matching runtime package version. It copies `Microsoft.NETCore.App.r2r.dylib` into `Frameworks`, links the library and registers the module at startup. If the library is missing, restore the specified version of the `Microsoft.NETCore.App.Runtime.ios-arm64` NuGet package. Keep the cache in artifacts/dotnet-ios. Use XAPP_DOTNET_CACHE to choose a project-specific directory.
 
-The local workflow is experimental. It requires an executable app with Info.plist, an identifier and defined versions. Projects requiring NativeAOT, a static registrar, custom Xcode phases or specific extension build procedures need additional work. Verify startup and native functionality on the device.
+The local workflow is experimental. It requires an executable app with Info.plist, an identifier and defined versions. It requires CoreCLR with the dynamic registrar and ios-arm64. Projects requiring Mono, NativeAOT, a static registrar, custom Xcode phases or specific extension build procedures need additional work. Verify startup and native functionality on the device.
 
 To customize the build, use the internal program in the manifest.
 
@@ -196,14 +267,14 @@ xapp-signer.exe build .\Libreria\Cargo.toml --json
 xapp-signer.exe build .\Libreria.swift --ios-version 16.0 --sdk .\iPhoneOS.sdk --json
 ~~~
 
-Given a directory, the command looks for xapp.json. Without --output, the IPA goes into the project’s artifacts directory with a unique name. An explicit destination must be a new .ipa file in an existing directory. For Rust and Swift, --sdk and --ios-version take precedence over SDKROOT and IPHONEOS_DEPLOYMENT_TARGET. .NET builds without an IPA use Debug and --no-incremental to avoid stale outputs on FAT32 drives.
+Given a directory, the command looks for xapp.json. Without --output, the IPA goes into the project’s artifacts directory with a unique name. Choose a new .ipa path in an existing directory. For a build that produces a bundle, use a new .app directory to [export the app](developer-tools.md#export-a-project-or-app). For Rust and Swift, --sdk and --ios-version take precedence over SDKROOT and IPHONEOS_DEPLOYMENT_TARGET. .NET builds without an IPA use Debug and --no-incremental to avoid stale outputs on FAT32 drives.
 
 With `--json`, read the result from stdout and compiler messages from stderr.
 
 | Operation | How to interpret the result |
 | --- | --- |
 | Analysis with `--plan` | `kind` is `xcode-plan` or `xtool-plan`. Even with `ok=true`, check `project.blockers`. Resolve every blocker before building. The plan returns `ipa=false` and `manifestEvaluated=false`. |
-| Build | `kind` is `ipa`, `dotnet`, `rust` or `swift`. Before passing `output` to signing, verify exit code 0, `ok=true` and `ipa=true`. The `output` field contains the absolute product path. |
+| Build | `kind` is `ipa`, `app`, `dotnet`, `rust` or `swift`. Before passing `output` to signing, verify exit code 0, `ok=true` and `ipa=true`. The `output` field contains the absolute product path. |
 
 Read `needsSwiftPM`, `needsSwift` and `needsSdk` in the plan to prepare tools. The `needsSdk` field indicates requirements visible before package evaluation. Analysis does not examine `include` directives in individual source files.
 

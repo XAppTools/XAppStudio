@@ -2,21 +2,26 @@
 use super::*;
 
 pub(super) fn sdk_name(args: &BuildArgs) -> Result<String> {
-    let Some(dir) = args
-        .sdk
-        .clone()
-        .or_else(|| std::env::var_os("SDKROOT").map(PathBuf::from))
-    else {
-        return Ok("iphoneos".into());
+    let platform = args.destination()?.0.sdk();
+    let Some(dir) = args.device_sdk_path() else {
+        return Ok(platform.into());
     };
+    if args.destination()?.0.mac() {
+        let sdk = crate::commands::build::sdk::locate_for(&dir, args.destination()?.0)?;
+        let meta = crate::commands::build::sdk::metadata(&sdk.root)?;
+        return Ok(meta["CanonicalName"]
+            .as_str()
+            .unwrap_or(platform)
+            .to_owned());
+    }
     let path = dir.join("SDKSettings.json");
     if !path.is_file() {
-        return Ok("iphoneos".into());
+        return Ok(platform.into());
     }
     let meta: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
     Ok(meta["CanonicalName"]
         .as_str()
-        .unwrap_or("iphoneos")
+        .unwrap_or(platform)
         .to_owned())
 }
 
@@ -62,13 +67,19 @@ pub(super) fn apply(
                     .get("CONFIGURATION")
                     .map(String::as_str)
                     .unwrap_or("Release"),
-                "arch" => "arm64",
+                "arch" => settings
+                    .get("CURRENT_ARCH")
+                    .context("Missing architecture")?
+                    .as_str(),
                 "sdk" => settings
                     .get("SDK_NAME")
                     .map(String::as_str)
                     .unwrap_or("iphoneos"),
                 "variant" => "normal",
-                "platform" => "iphoneos",
+                "platform" => settings
+                    .get("PLATFORM_NAME")
+                    .context("Missing platform")?
+                    .as_str(),
                 other => bail!(crate::tr!("Condizione Xcode non supportata: {other}",)),
             };
             active &= glob::Pattern::new(pattern.trim())?.matches(actual);

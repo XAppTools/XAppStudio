@@ -4,6 +4,12 @@ Build, inspect, sign, and install iOS apps from your PC. Start with an existing
 IPA file or build an app from source. Review the permissions the app requests,
 then export a signed copy or install it on your iPhone over USB.
 
+Build native macOS applications for Apple silicon, Intel or both architectures
+from an authorized MacOSX SDK. Export a desktop app bundle or ZIP archive.
+Choose unsigned output, ad hoc signing or a local PKCS#12 identity.
+See the [macOS build guide](docs/projects.md#build-native-macos-applications)
+for supported products and current compatibility limits.
+
 You can sign an IPA with your own certificate and provisioning profiles
 without a Mac, WSL, or Swift. Build requirements depend on the project.
 
@@ -105,6 +111,15 @@ Connect your iPhone over USB and choose a tool from the Home toolbar.
 | [Diagnostics](docs/iphone.md#syslog-and-ios-diagnostics) | Read and export logs, find a process, or monitor an app as it launches. |
 | [Screen](docs/iphone.md#mirror-your-iphone-screen-on-windows-and-linux) | Mirror your iPhone screen, capture PNG screenshots, and record silent MOV videos. Requires iOS 27 or later, Developer Mode, and an Apple developer disk image. |
 | [Files](docs/iphone.md#browse-iphone-files) | Browse photos and transfer files and folders. Standard iOS devices provide access to the media area only. |
+
+## Developer tools
+
+Open **Settings → Developer tools** to [manage SDKs and team profiles, configure SourceKit-LSP, generate Xcode projects or build unsigned macOS apps](docs/developer-tools.md). Select Wi-Fi on Home to install on a [paired network device](docs/iphone.md#wi-fi-installation).
+
+## Swift libraries
+
+Use [XAppKit and XAppBuild](docs/swift.md) in SwiftPM projects on Windows and Linux.
+Inspect and sign IPAs, control USB and paired Wi-Fi devices, query Apple developer services and build projects in process.
 
 ## Command line
 

@@ -45,7 +45,7 @@ pub(super) fn build(
         crate::tr!("In xapp.json puoi usare --sdk solo con xapp-dotnet-ios")
     );
     let bundle = recipe.args.iter().any(|a| a.contains("{app}"));
-    ipa::publish(root, out, bundle, |requested| {
+    ipa::publish(root, out, bundle, super::Destination::Device, |requested| {
         if dotnet {
             ensure!(bundle, crate::tr!("xapp-dotnet-ios richiede {{app}}",));
             return super::dotnet::compile(root, requested, sdk, &recipe.args);

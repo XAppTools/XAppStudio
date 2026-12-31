@@ -12,4 +12,6 @@ pub const REPOSITORY: &str = match option_env!("GITHUB_REPOSITORY") {
 };
 pub mod commands;
 pub mod i18n;
+#[cfg(feature = "swift")]
+mod swift;
 pub use xsigner::*;

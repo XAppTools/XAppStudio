@@ -22,6 +22,7 @@ impl App {
             ),
             self.release_settings(),
             self.automatic_renewals(),
+            self.developer.view(),
         ]
         .spacing(14)
         .into()
@@ -102,7 +103,7 @@ impl App {
         let panel = &self.schedules;
         let mut body = column![
             tag(tr!("RINNOVO AUTOMATICO")),
-            hint(tr!("Ogni 6 giorni alle 19 con Apple ID. Lascia l’IPA nel percorso indicato e collega l’iPhone via USB. Serve PowerShell 7.2 o successivo.")),
+            hint(tr!("Ogni 6 giorni alle 19 con Apple ID. Lascia l’IPA nel percorso indicato e collega l’iPhone via USB.")),
             cfg!(target_os = "linux").then(|| hint(tr!("Serve systemd per l’utente corrente. Mantieni il programma nello stesso percorso.")))
         ].spacing(10);
         if panel.busy {

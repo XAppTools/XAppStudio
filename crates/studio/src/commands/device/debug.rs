@@ -239,6 +239,22 @@ async fn development_services(
     Ok((tunnel, rsd))
 }
 
+pub(crate) async fn launch(device: crate::Device, id: &str) -> Result<u32> {
+    let provider = device
+        .usbmuxd_device
+        .context(crate::tr!("Dispositivo USB assente."))?
+        .to_provider(UsbmuxdAddr::default(), "XApp Signer");
+    let (_session, major) = paired_session(&provider).await?;
+    let apps = applications(&provider).await?;
+    let app = apps
+        .iter()
+        .find(|app| app.id == id)
+        .with_context(|| crate::tr!("User app not found: {}", id))?;
+    let (pid, _) = process_action(&provider, &apps, app, major, Action::Launch).await?;
+    pid.filter(|p| *p > 1)
+        .context(crate::tr!("Avvio non confermato. Aggiorna lo stato."))
+}
+
 async fn process_action(
     provider: &UsbmuxdProvider,
     apps: &[Application],
@@ -488,7 +504,12 @@ pub struct Diagnostics {
 
 async fn paired_device(udid: String) -> Result<(UsbmuxdProvider, LockdownClient, u32)> {
     let provider = usb_provider(udid).await?;
-    let mut client = session(&provider)
+    let (client, major) = paired_session(&provider).await?;
+    Ok((provider, client, major))
+}
+
+async fn paired_session(provider: &UsbmuxdProvider) -> Result<(LockdownClient, u32)> {
+    let mut client = session(provider)
         .await?
         .context(crate::tr!("Associa prima l’iPhone."))?;
     let version = client.get_value(Some("ProductVersion"), None).await?;
@@ -496,7 +517,7 @@ async fn paired_device(udid: String) -> Result<(UsbmuxdProvider, LockdownClient,
         .as_string()
         .and_then(|v| v.split('.').next()?.parse().ok())
         .context(crate::tr!("Versione iOS assente"))?;
-    Ok((provider, client, major))
+    Ok((client, major))
 }
 
 async fn usb_provider(udid: String) -> Result<UsbmuxdProvider> {

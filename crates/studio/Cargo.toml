@@ -5,11 +5,20 @@ edition.workspace = true
 version = "0.1.0"
 license = "Apache-2.0"
 
+[features]
+swift = []
+
 [build-dependencies]
 tiny-skia.workspace = true
 winresource.workspace = true
 
 [dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+base64 = "0.22"
+unicode-normalization = "0.1.26"
+ring = "0.17"
+pem = "3"
+url = "2.5"
 xsigner.workspace = true
 gui.workspace = true
 xcoreml.workspace = true
@@ -17,7 +26,6 @@ xlocale.workspace = true
 anyhow.workspace = true
 apple-codesign.workspace = true
 clap.workspace = true
-decompress.workspace = true
 dialoguer.workspace = true
 dirs.workspace = true
 env_logger.workspace = true
@@ -37,7 +45,6 @@ open.workspace = true
 percent-encoding.workspace = true
 plist.workspace = true
 quick-xml.workspace = true
-rcgen.workspace = true
 reqwest.workspace = true
 rfd.workspace = true
 rustls.workspace = true
@@ -49,14 +56,16 @@ sha2.workspace = true
 shlex.workspace = true
 single-instance.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["process"] }
+tokio.workspace = true
 uuid.workspace = true
 xstore.workspace = true
 xdevice.workspace = true
 xz2.workspace = true
-zip.workspace = true
 
 [dev-dependencies]
+decompress.workspace = true
+rcgen.workspace = true
+zip.workspace = true
 # Generate HEIC photos in memory for offline thumbnail tests.
 heifer = { workspace = true, features = ["encoder"] }
 # Exercise the Iced widget tree and pointer events without opening a native window.
@@ -66,4 +75,5 @@ iced = { workspace = true, features = ["advanced"] }
 iced = { workspace = true, features = ["x11", "wayland"] }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_System_Ole", "Win32_System_TaskScheduler", "Win32_System_Variant"] }
 reqwest = { workspace = true, default-features = true, features = ["native-tls"] }

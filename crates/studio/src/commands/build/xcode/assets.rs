@@ -7,7 +7,7 @@ use super::{
 use std::process::Command;
 
 pub(super) fn is_catalog(path: &Path) -> bool {
-    matches!(suffix(path), "xcassets" | "icon" | "xcstickers")
+    matches!(suffix(path), "xcassets" | "icon" | "xcstickers" | "iconset")
 }
 
 pub(super) struct Compiled {
@@ -44,6 +44,7 @@ impl Compiled {
                         | "CFBundleIcons~ipad"
                         | "CFBundleIconName"
                         | "CFBundleIconFiles"
+                        | "CFBundleIconFile"
                         | "IMStickerPackPath"
                         | "LSApplicationIsStickerProvider"
                         | "MSMessagesExtensionStoreIconName"
@@ -127,7 +128,7 @@ impl Compiled {
                         || matches!(suffix(&to), "atlasc" | "stickerpack"),
                     crate::tr!("Output xactool non valido o duplicato: {}", to.display())
                 );
-                compiler::copy_bundle(&self.directory, &source, &to)?;
+                compiler::copy_bundle(&self.directory, &source, &to, false)?;
                 continue;
             }
             ensure!(
@@ -136,7 +137,7 @@ impl Compiled {
                     && (matches!(
                         file.file_name().to_str(),
                         Some("Assets.car" | "OnDemandResources.plist" | "AssetPackManifest.plist")
-                    ) || suffix(&to) == "png"),
+                    ) || matches!(suffix(&to), "png" | "icns")),
                 crate::tr!("Output xactool non valido o duplicato: {}", to.display())
             );
             fs::copy(file.path(), to)?;
@@ -149,13 +150,15 @@ fn command(target: &Target) -> Result<Command> {
     let mut cmd = Command::new(tools::assets()?);
     cmd.args([
         "--platform",
-        "iphoneos",
+        target.destination.sdk(),
         "--minimum-deployment-target",
         &target.minimum,
         "--output-format",
         "human-readable-text",
     ]);
-    if let Some(families) = target.info.get("UIDeviceFamily").and_then(Value::as_array) {
+    if target.destination.mac() {
+        cmd.args(["--target-device", "mac"]);
+    } else if let Some(families) = target.info.get("UIDeviceFamily").and_then(Value::as_array) {
         for family in families {
             cmd.args([
                 "--target-device",
@@ -215,21 +218,27 @@ fn command(target: &Target) -> Result<Command> {
     Ok(cmd)
 }
 
+pub(super) fn icon_catalog(icon: &Path, generated: &Path, destination: Destination) -> Result<()> {
+    let set = generated.join("AppIcon.appiconset");
+    fs::create_dir_all(&set)?;
+    fs::copy(icon, set.join("icon.png"))?;
+    fs::write(
+        generated.join("Contents.json"),
+        r#"{"info":{"version":1,"author":"xcode"}}"#,
+    )?;
+    fs::write(
+        set.join("Contents.json"),
+        serde_json::to_vec(
+            &serde_json::json!({"images":[{"filename":"icon.png","idiom":"universal","platform":destination.family(),"size":"1024x1024"}],"info":{"version":1,"author":"xcode"}}),
+        )?,
+    )?;
+    Ok(())
+}
 pub(super) fn compile(target: &Target, work: &Path) -> Result<Option<Compiled>> {
     let mut catalogs: Vec<_> = target.resources.iter().filter(|p| is_catalog(p)).collect();
     let generated = work.join("Icons.xcassets");
     if let Some(icon) = &target.icon {
-        let set = generated.join("AppIcon.appiconset");
-        fs::create_dir_all(&set)?;
-        fs::copy(icon, set.join("icon.png"))?;
-        fs::write(
-            generated.join("Contents.json"),
-            r#"{"info":{"version":1,"author":"xcode"}}"#,
-        )?;
-        fs::write(
-            set.join("Contents.json"),
-            r#"{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"version":1,"author":"xcode"}}"#,
-        )?;
+        icon_catalog(icon, &generated, target.destination)?;
         catalogs.push(&generated);
     }
     if catalogs.is_empty() {
@@ -369,11 +378,18 @@ pub(super) fn compile(target: &Target, work: &Path) -> Result<Option<Compiled>> 
         cmd.args(&catalogs),
         crate::tr!("Compilazione .xcassets. Installa xactool o imposta XAPP_ACTOOL"),
     )?;
-    let file = fs::read(directory.join("Assets.car"))?;
-    ensure!(
-        file.starts_with(b"BOMStore"),
-        crate::tr!("Assets.car non valido")
-    );
+    match fs::read(directory.join("Assets.car")) {
+        Ok(file) => ensure!(
+            file.starts_with(b"BOMStore"),
+            crate::tr!("Assets.car non valido")
+        ),
+        // Apple actool succeeds without a CAR for an empty desktop catalog
+        // or a catalog containing only an unparented mipmap set.
+        Err(error) if target.destination.mac() && error.kind() == std::io::ErrorKind::NotFound => {
+            ()
+        }
+        Err(error) => return Err(error.into()),
+    }
     let additions = Value::from_file(plist)?
         .into_dictionary()
         .context(crate::tr!("Info.plist delle risorse non valido"))?;

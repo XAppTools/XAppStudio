@@ -16,6 +16,27 @@ pub enum Component {
     Swift,
 }
 
+#[derive(
+    Debug, Copy, Clone, Default, PartialEq, Eq, ValueEnum, serde::Deserialize, serde::Serialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum MacSigningMode {
+    #[default]
+    Unsigned,
+    AdHoc,
+    Identity,
+}
+
+impl std::fmt::Display for MacSigningMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unsigned => crate::tr!("Senza firma macOS"),
+            Self::AdHoc => crate::tr!("Firma ad hoc macOS"),
+            Self::Identity => crate::tr!("Firma macOS con identità"),
+        })
+    }
+}
+
 impl std::fmt::Display for Component {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -34,6 +55,12 @@ pub struct BuildArgs {
     #[arg(help = crate::tr!("Xcode target or xtool library product"))]
     #[arg(long)]
     pub target: Option<String>,
+    /// Select an Xcode scheme by name.
+    #[arg(long)]
+    pub scheme: Option<String>,
+    /// Darwin target triple.
+    #[arg(long)]
+    pub triple: Option<String>,
     #[arg(help = crate::tr!("iOS configuration (Xcode project default, otherwise Release)"))]
     #[arg(long)]
     pub configuration: Option<String>,
@@ -46,15 +73,124 @@ pub struct BuildArgs {
     #[arg(help = crate::tr!("Path to iPhoneOS.sdk for native builds and local .NET IPAs"))]
     #[arg(long)]
     pub sdk: Option<PathBuf>,
+    /// Embedded clients can have a host SDKROOT unrelated to the device.
+    #[arg(skip)]
+    pub explicit_sdk_only: bool,
     #[arg(help = crate::tr!("Minimum iOS version for native compilation (defaults to IPHONEOS_DEPLOYMENT_TARGET)"))]
     #[arg(long)]
     pub ios_version: Option<String>,
-    #[arg(help = crate::tr!("New destination IPA for Xcode, xtool, .csproj or xapp.json"))]
+    /// Minimum macOS version (defaults to MACOSX_DEPLOYMENT_TARGET).
+    #[arg(long)]
+    pub macos_version: Option<String>,
+    /// macOS bundle signing mode.
+    #[arg(long, value_enum, default_value = "unsigned")]
+    pub mac_signing: MacSigningMode,
+    /// Local PKCS#12 identity. Set XAPP_MAC_P12_PASSWORD if encrypted.
+    #[arg(long)]
+    pub mac_identity: Option<PathBuf>,
+    /// Entitlements plist for the main macOS application.
+    #[arg(long)]
+    pub mac_entitlements: Option<PathBuf>,
+    /// Local macOS provisioning profile.
+    #[arg(long)]
+    pub mac_provision: Option<PathBuf>,
+    /// Enable hardened runtime for macOS signing.
+    #[arg(long)]
+    pub mac_hardened_runtime: bool,
+    /// Request a secure timestamp for macOS certificate signing.
+    #[arg(long)]
+    pub mac_timestamp: bool,
+    #[arg(help = "New .ipa, .app, or macOS .zip, .a, .dylib, .framework or .bundle output")]
     #[arg(short, long)]
     pub output: Option<PathBuf>,
     #[arg(help = crate::tr!("Emit one JSON document on stdout, compiler diagnostics on stderr"))]
     #[arg(long)]
     pub json: bool,
+}
+
+mod destination;
+use destination::Destination;
+impl BuildArgs {
+    fn validate_mac_signing(&self) -> Result<()> {
+        ensure!(
+            self.macos_version.is_none() || self.is_macos(),
+            "--macos-version requires a macOS target triple"
+        );
+        ensure!(
+            self.mac_signing != MacSigningMode::Identity || self.mac_identity.is_some(),
+            "Specify --mac-identity with --mac-signing identity"
+        );
+        ensure!(
+            self.mac_identity.is_none() || self.mac_signing == MacSigningMode::Identity,
+            "A macOS identity requires --mac-signing identity"
+        );
+        ensure!(
+            !self.mac_timestamp || self.mac_signing == MacSigningMode::Identity,
+            "Timestamping requires --mac-signing identity"
+        );
+        ensure!(
+            self.mac_provision.is_none() || self.mac_signing == MacSigningMode::Identity,
+            "Provisioning requires --mac-signing identity"
+        );
+        ensure!(
+            self.mac_signing != MacSigningMode::Unsigned
+                || (!self.mac_hardened_runtime
+                    && self.mac_entitlements.is_none()
+                    && self.mac_provision.is_none()),
+            "macOS signing options require --mac-signing ad-hoc or identity"
+        );
+        ensure!(
+            self.is_macos() || self.mac_signing == MacSigningMode::Unsigned,
+            "macOS signing requires a macOS target triple"
+        );
+        for path in [
+            &self.mac_identity,
+            &self.mac_entitlements,
+            &self.mac_provision,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            ensure!(
+                path.is_file(),
+                "macOS signing input is missing: {}",
+                path.display()
+            );
+        }
+        Ok(())
+    }
+
+    fn resolve_mac_sdk(&self) -> Result<Self> {
+        let mut args = self.clone();
+        if self.is_macos() {
+            let destination = self.destination()?.0;
+            let source = if let Some(path) = &self.sdk {
+                Some(path.clone())
+            } else if self.explicit_sdk_only {
+                None
+            } else if let Some(saved) = sdk::configured_for(destination)? {
+                Some(saved.root)
+            } else {
+                std::env::var_os("SDKROOT").map(PathBuf::from)
+            };
+            if let Some(path) = source {
+                let destinations = self
+                    .architecture_requests()
+                    .iter()
+                    .map(|request| request.destination().map(|(destination, _)| destination))
+                    .collect::<Result<Vec<_>>>()?;
+                args.sdk = Some(sdk::locate_for_architectures(&path, &destinations)?.root);
+            }
+        }
+        Ok(args)
+    }
+    fn device_sdk_path(&self) -> Option<PathBuf> {
+        match &self.sdk {
+            Some(path) => Some(path.clone()),
+            None if self.explicit_sdk_only => None,
+            None => std::env::var_os("SDKROOT").map(PathBuf::from),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -92,7 +228,15 @@ fn portable(relative: &str) -> Option<PathBuf> {
     exe.ancestors()
         .skip(1)
         .take(3)
-        .map(|p| p.join("toolchain").join(relative))
+        .map(|p| {
+            // Cargo binaries live in dist/target/<profile>, beside the platform directory.
+            let root = if p.ends_with("dist/target") {
+                p.with_file_name(std::env::consts::OS)
+            } else {
+                p.to_owned()
+            };
+            root.join("toolchain").join(relative)
+        })
         .find(|p| p.is_file())
 }
 
@@ -187,6 +331,17 @@ fn run(command: &mut Command, stage: &str) -> Result<String> {
 }
 
 pub fn compile(args: &BuildArgs) -> Result<Product> {
+    compile_with_report(args, &mut serde_json::Value::Null)
+}
+
+pub(crate) fn compile_report(args: &BuildArgs) -> Result<(Product, serde_json::Value)> {
+    let mut report = json!({});
+    let product = compile_with_report(args, &mut report)?;
+    Ok((product, report))
+}
+
+fn compile_with_report(args: &BuildArgs, report: &mut serde_json::Value) -> Result<Product> {
+    args.validate_mac_signing()?;
     ensure!(
         !args.project.as_os_str().is_empty(),
         crate::tr!("Seleziona un progetto")
@@ -197,10 +352,14 @@ pub fn compile(args: &BuildArgs) -> Result<Product> {
             args.component.is_none() && !args.plan,
             crate::tr!("Seleziona un target app o un prodotto SwiftPM")
         );
-        return xcode::compile(args);
+        return xcode::compile(args, report);
     }
     ensure!(
-        !args.plan && args.target.is_none() && args.configuration.is_none(),
+        !args.plan
+            && args.scheme.is_none()
+            && args.triple.is_none()
+            && args.target.is_none()
+            && args.configuration.is_none(),
         crate::tr!("Seleziona un progetto Xcode oppure xtool.yml")
     );
     if source.is_dir() {
@@ -242,19 +401,25 @@ pub fn compile(args: &BuildArgs) -> Result<Product> {
         && (args.component == Some(Component::Ios)
             || (args.component.is_none() && args.output.is_some()))
     {
-        return ipa::publish(root, args.output.as_deref(), true, |app| {
-            dotnet::compile(
-                root,
-                app,
-                args.sdk.as_deref(),
-                &[
-                    "-Project".into(),
-                    source.to_string_lossy().into_owned(),
-                    "-App".into(),
-                    "{app}".into(),
-                ],
-            )
-        });
+        return ipa::publish(
+            root,
+            args.output.as_deref(),
+            true,
+            Destination::Device,
+            |app| {
+                dotnet::compile(
+                    root,
+                    app,
+                    args.sdk.as_deref(),
+                    &[
+                        "-Project".into(),
+                        source.to_string_lossy().into_owned(),
+                        "-App".into(),
+                        "{app}".into(),
+                    ],
+                )
+            },
+        );
     }
     ensure!(
         args.sdk.is_none(),
@@ -302,8 +467,10 @@ pub fn compile(args: &BuildArgs) -> Result<Product> {
     })
 }
 
+pub mod developer;
 mod dotnet;
 mod ipa;
+mod macos;
 mod manifest;
 pub mod sdk;
 mod tools;
@@ -337,18 +504,35 @@ pub fn setup_ios(tools_only: bool) -> Result<()> {
 }
 
 /// Identify ARM64 Mach-O objects without relying on application-specific symbols.
-fn verify_archive(path: &Path) -> Result<()> {
+fn verify_archive(path: &Path, destination: Destination) -> Result<()> {
     let bytes = fs::read(path).context(crate::tr!("Libreria statica assente"))?;
-    let archive = goblin::archive::Archive::parse(&bytes)
+    verify_archive_bytes(&bytes, destination)
+}
+
+fn verify_archive_bytes(bytes: &[u8], destination: Destination) -> Result<()> {
+    let bytes = destination.select_slice(bytes)?;
+    let archive = goblin::archive::Archive::parse(bytes)
         .context(crate::tr!("Archivio statico non valido"))?;
     let mut objects = 0;
     for name in archive.members().into_iter().filter(|n| n.ends_with(".o")) {
-        let header = goblin::mach::MachO::parse(archive.extract(name, &bytes)?, 0)?.header;
+        let binary = goblin::mach::MachO::parse(archive.extract(name, bytes)?, 0)?;
+        let header = binary.header;
         ensure!(
-            header.cputype == goblin::mach::cputype::CPU_TYPE_ARM64
+            header.cputype == destination.cpu()
                 && header.filetype == goblin::mach::header::MH_OBJECT,
             crate::tr!("Modulo non ARM64 per {name}",)
         );
+        if destination.mac() {
+            use goblin::mach::load_command::CommandVariant;
+            ensure!(
+                binary.load_commands.iter().any(|cmd| match &cmd.command {
+                    CommandVariant::BuildVersion(v) => v.platform == destination.platform(),
+                    CommandVariant::VersionMinMacosx(_) => true,
+                    _ => false,
+                }),
+                "Static archive object {name} has no compatible macOS platform metadata"
+            );
+        }
         objects += 1;
     }
     ensure!(objects > 0, crate::tr!("Archivio senza oggetti ARM64"));
@@ -356,12 +540,7 @@ fn verify_archive(path: &Path) -> Result<()> {
 }
 
 fn native(root: &Path, source: &Path, component: Component, args: &BuildArgs) -> Result<Product> {
-    let sdk = args
-        .sdk
-        .clone()
-        .or_else(|| std::env::var_os("SDKROOT").map(PathBuf::from))
-        .map(path::absolute)
-        .transpose()?;
+    let sdk = args.device_sdk_path().map(path::absolute).transpose()?;
     if let Some(sdk) = &sdk {
         ensure!(
             sdk.join("usr/include").is_dir()
@@ -431,7 +610,7 @@ fn native(root: &Path, source: &Path, component: Component, args: &BuildArgs) ->
             archives.len() == 1,
             crate::tr!("Cargo non ha restituito una sola libreria statica per questo manifesto")
         );
-        verify_archive(&archives[0])?;
+        verify_archive(&archives[0], Destination::Device)?;
         return Ok(Product {
             kind: "rust",
             path: archives.remove(0),
@@ -449,6 +628,7 @@ fn native(root: &Path, source: &Path, component: Component, args: &BuildArgs) ->
     let output = stage.path().join("libApp.dylib");
     let mut swift = swift_command(false)?;
     sdk::configure(&mut swift, &sdk, false);
+    xcode::swift_plugins(&mut swift, false)?;
     run(
         swift
             .arg(format!("-use-ld={}", darwin_ld()?.display()))
@@ -495,12 +675,20 @@ pub fn execute(args: BuildArgs) -> Result<()> {
         }
         return Ok(());
     }
-    match compile(&args) {
-        Ok(p) if args.json => println!(
-            "{}",
-            json!({"ok":true,"kind":p.kind,"output":p.path,"ipa":p.kind=="ipa"})
-        ),
-        Ok(p) => println!("{}  {}", p.kind, p.path.display()),
+    let result = if args.json {
+        compile_report(&args)
+    } else {
+        compile(&args).map(|p| (p, serde_json::Value::Null))
+    };
+    match result {
+        Ok((p, mut report)) if args.json => {
+            report["ok"] = true.into();
+            report["kind"] = p.kind.into();
+            report["output"] = serde_json::to_value(&p.path)?;
+            report["ipa"] = (p.kind == "ipa").into();
+            println!("{report}");
+        }
+        Ok((p, _)) => println!("{}  {}", p.kind, p.path.display()),
         Err(err) if args.json => {
             println!("{}", json!({"ok":false,"error":format!("{err:#}")}));
             std::process::exit(1)
@@ -569,6 +757,6 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let lib = temp.path().join("libExample.a");
         fs::write(&lib, b"!<arch>\n").unwrap();
-        assert!(verify_archive(&lib).is_err());
+        assert!(verify_archive(&lib, Destination::Device).is_err());
     }
 }

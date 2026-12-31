@@ -55,13 +55,50 @@ async fn main() -> anyhow::Result<()> {
     }
     let _ = rustls::crypto::ring::default_provider().install_default();
     match cli.command {
+        Commands::Renewal(command) => {
+            use commands::renewal::{self, Renewal};
+            match command {
+                Renewal::Run { data } => renewal::run(&data).await?,
+                Renewal::Add {
+                    ipa,
+                    udid,
+                    allow_missing_multicast,
+                    at_logon,
+                    dry_run,
+                } => println!(
+                    "{}",
+                    renewal::add(ipa, udid, allow_missing_multicast, at_logon, dry_run)?
+                ),
+                Renewal::List => println!("{}", serde_json::to_string(&renewal::list()?)?),
+                Renewal::Remove { name } => renewal::remove(&name)?,
+            }
+        }
+        Commands::Tools(args) => println!("{}", serde_json::to_string_pretty(&args.run()?)?),
+        Commands::BuildServer {
+            project,
+            sdk,
+            target,
+            scheme,
+            triple,
+        } => commands::build::xcode::editor::serve(project, sdk, target, scheme, triple)?,
+        Commands::Connect(args) => {
+            println!("{}", serde_json::to_string_pretty(&args.run().await?)?)
+        }
+        Commands::Dev(args) => commands::dev::execute(args).await?,
+        Commands::Launch(args) => commands::device::launch(args).await?,
+        Commands::Uninstall(args) => commands::device::uninstall(args).await?,
         Commands::New(args) => commands::new::create(args)?,
         Commands::Build(args) => commands::build::execute(args)?,
         Commands::SetupIos { tools_only } => commands::build::setup_ios(tools_only)?,
-        Commands::Devices { show_udid } => {
-            let usb = commands::device::usb_devices().await?;
+        Commands::Devices { show_udid, wifi } => {
+            let usb = commands::device::devices(wifi).await?;
             let count = usb.len();
-            println!("{}", xapp_signer::tr!("USB devices: {count}",));
+            if wifi {
+                println!("Wi-Fi devices: {count}");
+                anyhow::ensure!(count > 0, "Pair over USB and enable Wi-Fi sync first");
+            } else {
+                println!("{}", xapp_signer::tr!("USB devices: {count}",));
+            }
             if show_udid {
                 for d in usb {
                     println!("{}", d.udid);

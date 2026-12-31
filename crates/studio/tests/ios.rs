@@ -7,7 +7,7 @@ const PBX: &str = include_str!("fixtures/project.pbxproj");
 #[test]
 fn deb_extraction_supports_the_bundled_framework_and_data_archives() {
     let dir = tempfile::tempdir().unwrap();
-    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ellekit.deb");
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../xsigner/src/ellekit.deb");
     let opts = decompress::ExtractOptsBuilder::default().build().unwrap();
     decompress::decompress(package.as_path(), dir.path(), &opts).unwrap();
     let data = dir.path().join("data.tar.xz");
@@ -20,6 +20,189 @@ fn deb_extraction_supports_the_bundled_framework_and_data_archives() {
     for member in ["data.tar", "data.tar.gz", "data.tar.bz2", "data.tar.lzma"] {
         assert!(decompress::can_decompress(member), "{member}");
     }
+}
+
+#[test]
+fn unsigned_desktop_binaries() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    std::fs::create_dir_all(root.join("usr/lib")).unwrap();
+    std::fs::write(
+        root.join("SDKSettings.json"),
+        r#"{"CanonicalName":"macosx14.0","Version":"14.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("usr/lib/libSystem.tbd"),"--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ dyld_stub_binder ]\n...\n").unwrap();
+    let src = root.join("main.c");
+    std::fs::write(&src, "int main(void){return 0;}").unwrap();
+    for arch in ["arm64", "x86_64"] {
+        let dest = root.join(format!("{arch}.app"));
+        let out = Command::new(env!("CARGO_BIN_EXE_xapp-signer"))
+            .args(["tools", "macos"])
+            .arg(&src)
+            .arg(root)
+            .arg(&dest)
+            .args(["org.example.test", "--arch", arch])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(dest.join("Contents/MacOS").join(arch).is_file());
+        assert!(dest.join("Contents/Info.plist").is_file());
+    }
+}
+
+#[test]
+fn generated_package_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = env!("CARGO_BIN_EXE_xapp-signer");
+    let new = Command::new(cli)
+        .current_dir(dir.path())
+        .args([
+            "new",
+            "Daily",
+            "--bundle-id",
+            "org.example.daily",
+            "--widget",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        new.status.success(),
+        "{}",
+        String::from_utf8_lossy(&new.stderr)
+    );
+    let root = dir.path().join("Daily");
+    let icon = root.join("AppIcon.png");
+    image::RgbaImage::new(1024, 1024).save(&icon).unwrap();
+    let manifest = root.join("xtool.yml");
+    let mut yaml = fs::read_to_string(&manifest).unwrap();
+    yaml.push_str("\niconPath: AppIcon.png\n");
+    fs::write(manifest, yaml).unwrap();
+    let out = Command::new(cli)
+        .current_dir(&root)
+        .args(["tools", "xcode", "xtool.yml", "Daily.xcodeproj"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let plan = build(&root.join("Daily.xcodeproj"), &["--plan"], true);
+    assert!(
+        root.join("Daily.xcodeproj/xcshareddata/xcschemes/Daily.xcscheme")
+            .is_file()
+    );
+    assert_eq!(plan["project"]["configuration"], "Debug");
+    assert!(
+        root.join("Daily.xcodeproj/Icons.xcassets/AppIcon.appiconset/icon.png")
+            .is_file()
+    );
+    assert_eq!(plan["project"]["app"]["bundle_id"], "org.example.daily");
+    assert_eq!(plan["project"]["extensions"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        plan["project"]["app"]["sources"].as_array().unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn editor_serves_xcode_build_settings() {
+    use std::{io::Write, process::Stdio};
+    let root = fixture();
+    let dir = root.path();
+    let sdk = dir.join("iPhoneOS.sdk");
+    fs::create_dir_all(sdk.join("usr/lib")).unwrap();
+    fs::create_dir_all(sdk.join("System/Library/Frameworks/UIKit.framework")).unwrap();
+    fs::write(sdk.join("usr/lib/libSystem.tbd"), "").unwrap();
+    fs::write(
+        sdk.join("SDKSettings.json"),
+        r#"{"CanonicalName":"iphoneos27.0","Version":"27.0"}"#,
+    )
+    .unwrap();
+    let cli = env!("CARGO_BIN_EXE_xapp-signer");
+    let configure = Command::new(cli)
+        .current_dir(dir)
+        .args(["tools", "editor", "Sample.xcodeproj", "iPhoneOS.sdk", cli])
+        .output()
+        .unwrap();
+    assert!(
+        configure.status.success(),
+        "{}",
+        String::from_utf8_lossy(&configure.stderr)
+    );
+    let descriptor: Value =
+        serde_json::from_slice(&fs::read(dir.join(".bsp/xapp.json")).unwrap()).unwrap();
+    let argv = descriptor["argv"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|arg| arg.as_str().unwrap())
+        .collect::<Vec<_>>();
+    let mut child = Command::new(argv[0])
+        .args(&argv[1..])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let source = url::Url::from_file_path(dir.join("App Code/main.m")).unwrap();
+    let key = json!({"uri":"xapp:///Example"});
+    for (i, (method, params)) in [
+        ("build/initialize", json!({})),
+        ("build/initialized", json!({})),
+        ("workspace/buildTargets", json!({})),
+        ("buildTarget/sources", json!({"targets":[key]})),
+        (
+            "sourcekit/textDocument/sourceKitOptions",
+            json!({"target":key,"textDocument":{"uri":source.as_str()},"language":"objective-c"}),
+        ),
+        ("build/shutdown", json!({})),
+        ("build/exit", json!({})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut req = json!({"jsonrpc":"2.0","method":method,"params":params});
+        if i != 1 && i != 6 {
+            req["id"] = json!(i);
+        }
+        let body = req.to_string();
+        write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    }
+    drop(stdin);
+    let response = child.wait_with_output().unwrap();
+    assert!(response.status.success());
+    let stream = String::from_utf8(response.stdout).unwrap();
+    let replies = stream
+        .split("Content-Length: ")
+        .skip(1)
+        .map(|frame| {
+            let (size, body) = frame.split_once("\r\n\r\n").unwrap();
+            assert_eq!(size.parse::<usize>().unwrap(), body.len());
+            serde_json::from_str::<Value>(body).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(replies.len(), 5);
+    assert_eq!(
+        replies[0]["result"]["data"]["sourceKitOptionsProvider"],
+        true
+    );
+    assert_eq!(replies[1]["result"]["targets"][0]["id"], key);
+    assert_eq!(
+        replies[2]["result"]["items"][0]["sources"][0]["uri"],
+        source.as_str()
+    );
+    let args = replies[3]["result"]["compilerArguments"]
+        .as_array()
+        .unwrap();
+    assert!(args.contains(&json!("arm64-apple-ios16.0")));
+    assert!(args.contains(&json!("-fobjc-arc")));
+    assert!(args.contains(&json!(sdk)));
 }
 
 fn fixture() -> tempfile::TempDir {
@@ -68,13 +251,21 @@ fn build(source: &Path, opts: &[&str], ok: bool) -> Value {
         .arg("build")
         .arg(source)
         .env_remove("XAPP_COREMLC")
+        .env_remove("XAPP_MOMC")
         .env_remove("SDKROOT")
         .env_remove("XAPP_SWIFT_SDK")
         .args(opts)
         .arg("--json")
         .output()
         .unwrap();
-    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|error| {
+        panic!(
+            "Invalid build JSON ({error}), status {:?}, stdout: {}, stderr: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
     assert_eq!(
         out.status.code(),
         Some(if ok { 0 } else { 1 }),
@@ -281,6 +472,18 @@ fn build_device_binaries_and_check_separate_entitlements() {
     assert!(report.contains("com.apple.developer.healthkit.background-delivery"));
     assert_eq!(report.matches("group.com.example.progress").count(), 2);
     build(&project, &["--output", ipa.to_str().unwrap()], false);
+    let app = dir.path().join("Example.app");
+    let export = ["--target", "Example", "--output", app.to_str().unwrap()];
+    let result = build(&project, &export, true);
+    assert_eq!(result["kind"], "app");
+    assert_eq!(result["ipa"], false);
+    assert!(app.join("Info.plist").is_file());
+    assert!(
+        app.join("PlugIns/ProgressWidget.appex/Info.plist")
+            .is_file()
+    );
+    build(&project, &export, false);
+    assert!(app.join("Info.plist").is_file());
     fs::write(dir.path().join("App Code/main.m"), "#error changed").unwrap();
     assert!(
         build(&project, &opts, false)["error"]
@@ -1529,6 +1732,13 @@ fn compiled_resource_directories_remain_intact_in_the_ipa() {
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("part"), name).unwrap();
     }
+    let version = root.join("Widget/Tasks.xcdatamodeld/Tasks.xcdatamodel");
+    fs::create_dir_all(&version).unwrap();
+    fs::write(
+        version.join("contents"),
+        r#"<model><entity name="Task"><attribute name="done" attributeType="Boolean"/></entity></model>"#,
+    )
+    .unwrap();
     let model = include_bytes!("../../../../xcoreml/src/Activation.mlmodel");
     fs::write(root.join("Widget/Activation.mlmodel"), model).unwrap();
     let source = root.join("Widget/Packaged.mlpackage");
@@ -1546,6 +1756,18 @@ fn compiled_resource_directories_remain_intact_in_the_ipa() {
     let compiled = bundle
         .bundle_dir()
         .join("PlugIns/ProgressWidget.appex/Activation.mlmodelc");
+    let data = compiled.with_file_name("Tasks.momd");
+    let info = plist::Value::from_file(data.join("VersionInfo.plist")).unwrap();
+    assert!(
+        info.as_dictionary()
+            .unwrap()
+            .contains_key("NSManagedObjectModel_VersionHashes")
+    );
+    let archive = plist::Value::from_file(data.join("Tasks.mom")).unwrap();
+    assert_eq!(
+        archive.as_dictionary().unwrap()["$archiver"].as_string(),
+        Some("NSKeyedArchiver")
+    );
     let packaged = compiled.with_file_name("Packaged.mlmodelc");
     for file in [
         "coremldata.bin",
@@ -1694,6 +1916,23 @@ fn xcode_build_plugin_is_scoped_to_its_swift_consumer_without_running_the_manife
     })
     .unwrap();
     assert!(summary.contains("Plugin SwiftPM  /  codegen  ·  Labels"));
+    spec["targets"][0]["id"] = json!("CLIENT_ID");
+    spec["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"path":"App Code/main.m","target-membership":["Client/compile-sources"]}));
+    spec["build-settings"]["HEADER_SEARCH_PATHS"] = json!("Widget");
+    let schemes = root.join("Client.xcodeproj/xcshareddata/xcschemes");
+    fs::create_dir_all(&schemes).unwrap();
+    fs::write(schemes.join("Run.xcscheme"),r#"<Scheme><LaunchAction buildConfiguration="Release"><BuildableProductRunnable><BuildableReference BlueprintIdentifier="CLIENT_ID" ReferencedContainer="container:Client.xcodeproj"/></BuildableProductRunnable></LaunchAction></Scheme>"#).unwrap();
+    fs::write(&file, spec.to_string()).unwrap();
+    let mixed = build(&file, &["--plan", "--scheme", "Run"], true);
+    assert_eq!(mixed["project"]["blockers"], json!([]));
+    assert_eq!(
+        mixed["project"]["app"]["sources"].as_array().unwrap().len(),
+        2
+    );
+    spec["files"].as_array_mut().unwrap().pop();
     spec["files"][0]["path"] = json!("App Code/main.m");
     fs::write(&file, spec.to_string()).unwrap();
     assert!(
@@ -1701,4 +1940,690 @@ fn xcode_build_plugin_is_scoped_to_its_swift_consumer_without_running_the_manife
             .to_string()
             .contains("@main")
     );
+}
+
+#[test]
+fn scheme_resolves_workspace_owner_and_manifest_override() {
+    let dir = fixture();
+    let root = dir.path();
+    let schemes = root.join("Example.xcworkspace/xcshareddata/xcschemes");
+    fs::create_dir_all(&schemes).unwrap();
+    let xml = r#"<Scheme><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES"><BuildableReference BlueprintIdentifier="HOST" ReferencedContainer="container:Sample.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction><LaunchAction buildConfiguration="Release"/></Scheme>"#;
+    fs::write(schemes.join("Daily.xcscheme"), xml).unwrap();
+    let ws = root.join("Example.xcworkspace");
+    let plan = build(&ws, &["--plan"], true);
+    assert_eq!(plan["project"]["app"]["name"], "Example");
+    fs::write(schemes.join("Other.xcscheme"), xml.replace("HOST", "EXT")).unwrap();
+    assert!(
+        build(&ws, &["--plan"], false)["error"]
+            .as_str()
+            .unwrap()
+            .contains("--scheme")
+    );
+    let yaml = root.join("xtool.yml");
+    fs::write(
+        &yaml,
+        "version: 1\nproject: Example.xcworkspace\nscheme: Other\n",
+    )
+    .unwrap();
+    build(&yaml, &["--plan"], false);
+    assert_eq!(build(&yaml, &["--plan", "--scheme", "Daily"], true), plan);
+    build(&ws, &["--plan", "--scheme", "../Daily"], false);
+    build(
+        &ws,
+        &["--plan", "--scheme", "Daily", "--target", "Wrong"],
+        false,
+    );
+}
+
+#[test]
+fn triples_select_macho_platform_architecture_and_output() {
+    use goblin::mach::{MachO, cputype, load_command::*};
+    let d = fixture();
+    let root = d.path();
+    let project = root.join("Sample.xcodeproj");
+    let path = project.join("project.pbxproj");
+    fs::write(&path, PBX.replace("main.m", "main.c")).unwrap();
+    fs::write(root.join("App Code/main.c"), "int main(void){return 0;}").unwrap();
+    for (triple, cpu, platform) in [
+        ("arm64-apple-ios17.2", cputype::CPU_TYPE_ARM64, PLATFORM_IOS),
+        (
+            "arm64-apple-ios17.2-simulator",
+            cputype::CPU_TYPE_ARM64,
+            PLATFORM_IOSSIMULATOR,
+        ),
+        (
+            "x86_64-apple-ios17.2-simulator",
+            cputype::CPU_TYPE_X86_64,
+            PLATFORM_IOSSIMULATOR,
+        ),
+    ] {
+        let output = root.join(format!("{triple}.app"));
+        build(
+            &project,
+            &["--triple", triple, "--output", output.to_str().unwrap()],
+            true,
+        );
+        let bytes = fs::read(output.join("Example")).unwrap();
+        let binary = MachO::parse(&bytes, 0).unwrap();
+        assert_eq!(binary.header.cputype, cpu);
+        assert!(binary.load_commands.iter().any(|c|matches!(&c.command,CommandVariant::BuildVersion(v) if v.platform==platform && v.minos==0x110200)));
+    }
+    for triple in [
+        "x86_64-apple-ios17",
+        "arm64-apple-ios17-watch",
+        "arm64-apple-ios17.1.1.1",
+    ] {
+        build(&project, &["--plan", "--triple", triple], false);
+    }
+    build(
+        &project,
+        &[
+            "--plan",
+            "--triple",
+            "arm64-apple-ios17",
+            "--ios-version",
+            "16",
+        ],
+        false,
+    );
+    build(&project, &["--triple", "arm64-apple-ios-simulator"], false);
+}
+
+#[test]
+fn macos_storyboard_and_empty_desktop_catalog_publish() {
+    let dir = fixture();
+    let root = dir.path();
+    fs::create_dir_all(root.join("usr/lib")).unwrap();
+    fs::write(
+        root.join("SDKSettings.json"),
+        r#"{"CanonicalName":"macosx14.0","Version":"14.0"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("usr/lib/libSystem.tbd"), "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ dyld_stub_binder ]\n...\n").unwrap();
+    fs::write(root.join("App Code/main.c"), "int main(void){return 0;}").unwrap();
+    let project = root.join("Sample.xcodeproj");
+    let pbx = PBX.replace("objects = {", r#"objects = {
+        ASSET = { isa = PBXFileReference; path = "App Code/Assets.xcassets"; sourceTree = SOURCE_ROOT; };
+        CAT = { isa = PBXBuildFile; fileRef = ASSET; };
+        BOARD = { isa = PBXFileReference; path = "App Code/Base.lproj/Main.storyboard"; sourceTree = SOURCE_ROOT; };
+        IBFILE = { isa = PBXBuildFile; fileRef = BOARD; };
+    "#).replace("main.m", "main.c")
+        .replace("SDKROOT = iphoneos", "SDKROOT = macosx")
+        .replace("IPHONEOS_DEPLOYMENT_TARGET", "MACOSX_DEPLOYMENT_TARGET")
+        .replace("SRC,DATA,EMBED,", "SRC,DATA,")
+        .replace("dependencies = (D,);", "dependencies = ();")
+        .replace("files = (RES,);", "files = (RES,CAT,IBFILE,);")
+        .replace("GENERATE_INFOPLIST_FILE = YES;", "GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_NSMainStoryboardFile = Main;");
+    fs::write(project.join("project.pbxproj"), pbx).unwrap();
+    let base = root.join("App Code/Base.lproj");
+    fs::create_dir_all(&base).unwrap();
+    fs::write(
+        base.join("Main.storyboard"),
+        include_str!("fixtures/macos/StoryboardApp/Base.lproj/Main.storyboard"),
+    )
+    .unwrap();
+    let catalog = root.join("App Code/Assets.xcassets");
+    let mip = catalog.join("Standalone.mipmapset");
+    fs::create_dir_all(&mip).unwrap();
+    fs::write(
+        catalog.join("Contents.json"),
+        r#"{"info":{"version":1,"author":"xcode"}}"#,
+    )
+    .unwrap();
+    fs::write(mip.join("Contents.json"), r#"{"levels":[{"filename":"base.png","mipmap-level":"base"}],"info":{"version":1,"author":"xcode"}}"#).unwrap();
+    image::RgbImage::from_pixel(8, 8, image::Rgb([17u8, 120, 190]))
+        .save(mip.join("base.png"))
+        .unwrap();
+    let app = root.join("Storyboard.app");
+    build(
+        &project,
+        &[
+            "--triple",
+            "universal-apple-macosx13.0",
+            "--sdk",
+            root.to_str().unwrap(),
+            "--output",
+            app.to_str().unwrap(),
+        ],
+        true,
+    );
+    let resources = app.join("Contents/Resources");
+    assert!(!resources.join("Assets.car").exists());
+    let storyboard = resources.join("Base.lproj/Main.storyboardc");
+    let info = plist::Value::from_file(storyboard.join("Info.plist")).unwrap();
+    assert_eq!(
+        info.as_dictionary().unwrap()["NSStoryboardVersion"].as_signed_integer(),
+        Some(1)
+    );
+    assert!(
+        storyboard
+            .join("NSWindowController-Win-Ct-a01.nib")
+            .is_file()
+    );
+    assert!(
+        fs::read(storyboard.join("MainMenu.nib"))
+            .unwrap()
+            .starts_with(b"NIBArchive")
+    );
+}
+
+#[test]
+fn macos_project_triples_publish_desktop_layout() {
+    let dir = fixture();
+    let root = dir.path();
+    fs::create_dir_all(root.join("usr/lib")).unwrap();
+    fs::write(
+        root.join("SDKSettings.json"),
+        r#"{"CanonicalName":"macosx14.0","Version":"14.0"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("usr/lib/libSystem.tbd"),"--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ dyld_stub_binder ]\n...\n").unwrap();
+    let project = root.join("Sample.xcodeproj");
+    fs::write(
+        project.join("project.pbxproj"),
+        PBX.replace("main.m", "main.c")
+            .replace("SDKROOT = iphoneos", "SDKROOT = macosx")
+            .replace("IPHONEOS_DEPLOYMENT_TARGET", "MACOSX_DEPLOYMENT_TARGET")
+            .replace("SRC,DATA,EMBED,", "SRC,DATA,")
+            .replace("dependencies = (D,);", "dependencies = ();"),
+    )
+    .unwrap();
+    fs::write(root.join("App Code/main.c"), "int main(void){return 0;}").unwrap();
+    for arch in ["arm64", "x86_64"] {
+        let dest = root.join(format!("{arch}.app"));
+        build(
+            &project,
+            &[
+                "--triple",
+                &format!("{arch}-apple-macosx13.0"),
+                "--sdk",
+                root.to_str().unwrap(),
+                "--output",
+                dest.to_str().unwrap(),
+            ],
+            true,
+        );
+        assert!(dest.join("Contents/MacOS/Example").is_file());
+        assert!(dest.join("Contents/Resources/labels.txt").is_file());
+        let info = plist::Value::from_file(dest.join("Contents/Info.plist")).unwrap();
+        assert_eq!(
+            info.as_dictionary().unwrap()["LSMinimumSystemVersion"].as_string(),
+            Some("13.0")
+        );
+    }
+    let plan = build(
+        &project,
+        &["--plan", "--triple", "universal-apple-macosx13.0"],
+        true,
+    );
+    assert_eq!(plan["architectures"], json!(["arm64", "x86_64"]));
+    let explicit = build(
+        &project,
+        &[
+            "--plan",
+            "--triple",
+            "universal-apple-macosx",
+            "--macos-version",
+            "13.0",
+        ],
+        true,
+    );
+    assert_eq!(
+        explicit["architecturePlans"][1]["project"]["app"]["minimum"],
+        "13.0"
+    );
+    build(
+        &project,
+        &[
+            "--plan",
+            "--triple",
+            "arm64-apple-macosx13.0",
+            "--macos-version",
+            "14.0",
+        ],
+        false,
+    );
+    let universal = root.join("Universal.app");
+    let report = build(
+        &project,
+        &[
+            "--triple",
+            "universal-apple-macosx13.0",
+            "--sdk",
+            root.to_str().unwrap(),
+            "--output",
+            universal.to_str().unwrap(),
+        ],
+        true,
+    );
+    assert_eq!(report["platform"], "macosx");
+    assert_eq!(report["architectures"], json!(["arm64", "x86_64"]));
+    let data = fs::read(universal.join("Contents/MacOS/Example")).unwrap();
+    let goblin::mach::Mach::Fat(fat) = goblin::mach::Mach::parse(&data).unwrap() else {
+        panic!("expected universal binary")
+    };
+    assert_eq!(fat.narches, 2);
+    for (arch, cpu) in fat.iter_arches().zip([
+        goblin::mach::cputype::CPU_TYPE_ARM64,
+        goblin::mach::cputype::CPU_TYPE_X86_64,
+    ]) {
+        let arch = arch.unwrap();
+        assert_eq!(arch.cputype, cpu);
+        assert_eq!(arch.offset % (1 << arch.align), 0);
+        let bin = goblin::mach::MachO::parse(arch.slice(&data), 0).unwrap();
+        assert_eq!(bin.header.cputype, cpu);
+    }
+    let signed = root.join("Signed.app");
+    let entitlements = root.join("Mac.entitlements");
+    plist::to_file_xml(
+        &entitlements,
+        &json!({"com.apple.security.app-sandbox":true}),
+    )
+    .unwrap();
+    build(
+        &project,
+        &[
+            "--triple",
+            "universal-apple-macosx13.0",
+            "--sdk",
+            root.to_str().unwrap(),
+            "--output",
+            signed.to_str().unwrap(),
+            "--mac-signing",
+            "ad-hoc",
+            "--mac-entitlements",
+            entitlements.to_str().unwrap(),
+            "--mac-hardened-runtime",
+        ],
+        true,
+    );
+    xapp_signer::verify_macos_app(&signed).unwrap();
+    fs::write(signed.join("Contents/Resources/labels.txt"), "modified").unwrap();
+    assert!(xapp_signer::verify_macos_app(&signed).is_err());
+}
+
+#[test]
+fn macos_universal_dylib_resource_bundle_and_zip() {
+    let dir = fixture();
+    let root = dir.path();
+    fs::create_dir_all(root.join("usr/lib")).unwrap();
+    fs::write(
+        root.join("SDKSettings.json"),
+        r#"{"CanonicalName":"macosx14.0","Version":"14.0"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("usr/lib/libSystem.tbd"), "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ dyld_stub_binder ]\n...\n").unwrap();
+    fs::write(root.join("kit.c"), "int answer(void){return 42;}").unwrap();
+    fs::write(
+        root.join("App Code/main.c"),
+        "extern int answer(void); int main(void){return answer();}",
+    )
+    .unwrap();
+    let pbx = PBX.replace("objects = {", r#"objects = {
+        KIT={isa=PBXNativeTarget;name=Kit;productType=com.apple.product-type.library.dynamic;productReference=KP;buildPhases=(KS,);buildConfigurationList=KC;};
+        STATIC={isa=PBXNativeTarget;name=StaticKit;productType=com.apple.product-type.library.static;productReference=SP;buildPhases=(KS,);buildConfigurationList=KC;};
+        SP={isa=PBXFileReference;path=libStaticKit.a;sourceTree=BUILT_PRODUCTS_DIR;};
+        KC={isa=XCConfigurationList;buildConfigurations=(KSET,);}; KSET={isa=XCBuildConfiguration;name=Release;buildSettings={};};
+        KS={isa=PBXSourcesBuildPhase;files=(KF,);}; KF={isa=PBXBuildFile;fileRef=KFILE;};
+        KFILE={isa=PBXFileReference;path=kit.c;sourceTree=SOURCE_ROOT;}; KP={isa=PBXFileReference;path=libKit.dylib;sourceTree=BUILT_PRODUCTS_DIR;};
+        LINK={isa=PBXFrameworksBuildPhase;files=(KL,);}; KL={isa=PBXBuildFile;fileRef=KP;};
+        COPY={isa=PBXCopyFilesBuildPhase;dstSubfolderSpec=10;files=(KL,);};
+        B={isa=PBXNativeTarget;name=Texts;productType=com.apple.product-type.bundle;productReference=BP;buildPhases=(BR,);buildConfigurationList=BC;};
+        BC={isa=XCConfigurationList;buildConfigurations=(BSET,);}; BSET={isa=XCBuildConfiguration;name=Release;buildSettings={PRODUCT_BUNDLE_IDENTIFIER=org.example.texts;GENERATE_INFOPLIST_FILE=YES;};};
+        BR={isa=PBXResourcesBuildPhase;files=(RES,);}; BP={isa=PBXFileReference;path=Texts.bundle;sourceTree=BUILT_PRODUCTS_DIR;};
+        BF={isa=PBXBuildFile;fileRef=BP;}; KD={isa=PBXTargetDependency;target=KIT;}; BD={isa=PBXTargetDependency;target=B;};
+    "#).replace("targets = (HOST,EXT,)", "targets = (HOST,KIT,B,STATIC,)")
+        .replace("main.m", "main.c").replace("SDKROOT = iphoneos", "SDKROOT = macosx")
+        .replace("IPHONEOS_DEPLOYMENT_TARGET", "MACOSX_DEPLOYMENT_TARGET")
+        .replace("SRC,DATA,EMBED,", "SRC,LINK,COPY,DATA,").replace("dependencies = (D,);", "dependencies = (KD,BD,);")
+        .replace("files = (RES,);", "files = (RES,BF,);");
+    let project = root.join("Sample.xcodeproj");
+    fs::write(project.join("project.pbxproj"), pbx).unwrap();
+    let plan = build(
+        &project,
+        &["--plan", "--triple", "universal-apple-macosx13.0"],
+        true,
+    );
+    assert_eq!(plan["project"]["dynamic_libraries"][0]["name"], "Kit");
+    assert_eq!(plan["project"]["resource_bundles"][0]["name"], "Texts");
+    let archive = root.join("Universal.zip");
+    build(
+        &project,
+        &[
+            "--triple",
+            "universal-apple-macosx13.0",
+            "--sdk",
+            root.to_str().unwrap(),
+            "--output",
+            archive.to_str().unwrap(),
+        ],
+        true,
+    );
+    let mut zip = zip::ZipArchive::new(fs::File::open(archive).unwrap()).unwrap();
+    use std::io::Read;
+    let mut lib = Vec::new();
+    let mut entry = zip
+        .by_name("Universal.app/Contents/Frameworks/libKit.dylib")
+        .unwrap();
+    assert_eq!(entry.unix_mode().unwrap() & 0o111, 0o111);
+    entry.read_to_end(&mut lib).unwrap();
+    drop(entry);
+    let goblin::mach::Mach::Fat(fat) = goblin::mach::Mach::parse(&lib).unwrap() else {
+        panic!("expected universal dylib")
+    };
+    assert_eq!(fat.narches, 2);
+    for slice in fat.iter_arches() {
+        let slice = slice.unwrap();
+        let binary = goblin::mach::MachO::parse(slice.slice(&lib), 0).unwrap();
+        assert_eq!(binary.name, Some("@rpath/libKit.dylib"));
+    }
+    let mut labels = String::new();
+    zip.by_name("Universal.app/Contents/Resources/Texts.bundle/Contents/Resources/labels.txt")
+        .unwrap()
+        .read_to_string(&mut labels)
+        .unwrap();
+    assert_eq!(labels, "Hello");
+    let static_archive = root.join("libStaticKit.a");
+    let dynamic_library = root.join("libKit.dylib");
+    let bundle = root.join("Texts.bundle");
+    for (target, output, kind) in [
+        ("StaticKit", &static_archive, "a"),
+        ("Kit", &dynamic_library, "dylib"),
+        ("Texts", &bundle, "bundle"),
+    ] {
+        let report = build(
+            &project,
+            &[
+                "--target",
+                target,
+                "--triple",
+                "universal-apple-macosx",
+                "--macos-version",
+                "13.0",
+                "--sdk",
+                root.to_str().unwrap(),
+                "--output",
+                output.to_str().unwrap(),
+            ],
+            true,
+        );
+        assert_eq!(report["kind"], kind);
+        assert_eq!(report["architectures"], json!(["arm64", "x86_64"]));
+    }
+    assert_eq!(
+        fs::read_to_string(bundle.join("Contents/Resources/labels.txt")).unwrap(),
+        "Hello"
+    );
+    for output in [static_archive, dynamic_library] {
+        let data = fs::read(output).unwrap();
+        let goblin::mach::Mach::Fat(fat) = goblin::mach::Mach::parse(&data).unwrap() else {
+            panic!("expected universal binary")
+        };
+        assert_eq!(fat.narches, 2);
+    }
+    let newer_library = root.join("Newer.dylib");
+    build(
+        &project,
+        &[
+            "--target",
+            "Kit",
+            "--triple",
+            "arm64-apple-macosx14.0",
+            "--sdk",
+            root.to_str().unwrap(),
+            "--output",
+            newer_library.to_str().unwrap(),
+        ],
+        true,
+    );
+    fs::copy(&newer_library, root.join("App Code/labels.txt")).unwrap();
+    let rejected = root.join("Incompatible.app");
+    let result = build(
+        &project,
+        &[
+            "--triple",
+            "arm64-apple-macosx13.0",
+            "--sdk",
+            root.to_str().unwrap(),
+            "--output",
+            rejected.to_str().unwrap(),
+        ],
+        false,
+    );
+    assert!(
+        result["error"]
+            .as_str()
+            .unwrap()
+            .contains("newer macOS deployment target than 13.0"),
+        "{result}"
+    );
+    assert!(!rejected.exists());
+}
+
+#[test]
+fn macos_json_project_embeds_and_signs_xpc_and_helpers() {
+    let dir = fixture();
+    let root = dir.path();
+    fs::create_dir_all(root.join("usr/lib")).unwrap();
+    fs::write(
+        root.join("SDKSettings.json"),
+        r#"{"CanonicalName":"macosx14.0","Version":"14.0"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("usr/lib/libSystem.tbd"), "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ dyld_stub_binder ]\n...\n").unwrap();
+    for source in ["Host.c", "Greeting.c", "Login.c", "Helper.c"] {
+        fs::write(root.join(source), "int main(void){return 0;}").unwrap();
+    }
+    plist::to_file_xml(
+        root.join("Service.plist"),
+        &json!({"XPCService":{"ServiceType":"Application"}}),
+    )
+    .unwrap();
+    let project = root.join("NativeJSON.xcodeproj");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("project.xcproj"), json!({
+        "configurations":["Release"],"default-configuration":"Release",
+        "localizations":{"development":"en","supported":["en"]},
+        "build-settings":{"MACOSX_DEPLOYMENT_TARGET":"13.0","SDKROOT":"macosx","GENERATE_INFOPLIST_FILE":"YES"},
+        "files":[
+            {"path":"Host.c","target-membership":["Host/compile-sources"]},
+            {"path":"Greeting.c","target-membership":["Greeting/compile-sources"]},
+            {"path":"Login.c","target-membership":["Login/compile-sources"]},
+            {"path":"Helper.c","target-membership":["Helper/compile-sources"]},
+            {"path":"<PRODUCTS>/Greeting.xpc","target-membership":["Host/copy/Services"]},
+            {"path":"<PRODUCTS>/Login.app","target-membership":["Host/copy/LoginItems"]},
+            {"path":"<PRODUCTS>/Helper.app","target-membership":["Host/copy/Helpers"]}
+        ],
+        "targets":[
+            {"name":"Host","product-type":"application","product":"Host.app","dependencies":["Greeting","Login","Helper"],"build-settings":{"PRODUCT_BUNDLE_IDENTIFIER":"org.example.host"},
+             "build-phases":[{"kind":"compile-sources"},{"kind":"copy","name":"Services","bundle-base-path":"contents-directory","relative-path":"XPCServices"},{"kind":"copy","name":"LoginItems","bundle-base-path":"contents-directory","relative-path":"Library/LoginItems"},{"kind":"copy","name":"Helpers","bundle-base-path":"root","relative-path":"Contents/Helpers"}]},
+            {"name":"Greeting","product-type":"xpc-service","product":"Greeting.xpc","build-settings":{"PRODUCT_BUNDLE_IDENTIFIER":"org.example.host.service","INFOPLIST_FILE":"Service.plist"},"build-phases":[{"kind":"compile-sources"}]},
+            {"name":"Login","product-type":"application","product":"Login.app","build-settings":{"PRODUCT_BUNDLE_IDENTIFIER":"org.example.host.login"},"build-phases":[{"kind":"compile-sources"}]},
+            {"name":"Helper","product-type":"application","product":"Helper.app","build-settings":{"PRODUCT_BUNDLE_IDENTIFIER":"org.example.host.helper"},"build-phases":[{"kind":"compile-sources"}]}
+        ]
+    }).to_string()).unwrap();
+    let app = root.join("Host.app");
+    build(
+        &project,
+        &[
+            "--target",
+            "Host",
+            "--triple",
+            "universal-apple-macosx13.0",
+            "--sdk",
+            root.to_str().unwrap(),
+            "--mac-signing",
+            "ad-hoc",
+            "--output",
+            app.to_str().unwrap(),
+        ],
+        true,
+    );
+    xapp_signer::verify_macos_app(&app).unwrap();
+    for executable in [
+        "XPCServices/Greeting.xpc/Contents/MacOS/Greeting",
+        "Library/LoginItems/Login.app/Contents/MacOS/Login",
+        "Helpers/Helper.app/Contents/MacOS/Helper",
+    ] {
+        assert!(app.join("Contents").join(executable).is_file());
+    }
+}
+
+#[test]
+fn macos_nested_helper_xpc_and_extension_are_signed() {
+    let dir = fixture();
+    let root = dir.path();
+    fs::create_dir_all(root.join("usr/lib")).unwrap();
+    fs::write(
+        root.join("SDKSettings.json"),
+        r#"{"CanonicalName":"macosx14.0","Version":"14.0"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("usr/lib/libSystem.tbd"), "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ dyld_stub_binder ]\n...\n").unwrap();
+    for file in ["App Code/main.c", "helper.c", "service.c"] {
+        fs::write(root.join(file), "int main(void){return 0;}").unwrap();
+    }
+    let entitlements = root.join("Nested.entitlements");
+    plist::to_file_xml(
+        &entitlements,
+        &json!({"com.apple.security.app-sandbox":true}),
+    )
+    .unwrap();
+    plist::to_file_xml(
+        root.join("Service.plist"),
+        &json!({"XPCService":{"ServiceType":"Application"}}),
+    )
+    .unwrap();
+    let pbx = PBX.replace("objects = {", r#"objects = {
+        H={isa=PBXNativeTarget;name=Helper;productType=com.apple.product-type.application;productReference=HP;buildPhases=(HS,);buildConfigurationList=HX;};
+        HP={isa=PBXFileReference;path=Helper.app;sourceTree=BUILT_PRODUCTS_DIR;}; HX={isa=XCConfigurationList;buildConfigurations=(HSET,);};
+        HSET={isa=XCBuildConfiguration;name=Release;buildSettings={PRODUCT_BUNDLE_IDENTIFIER=com.example.progress.helper;GENERATE_INFOPLIST_FILE=YES;INFOPLIST_KEY_LSUIElement=YES;CODE_SIGN_ENTITLEMENTS=Nested.entitlements;};};
+        HS={isa=PBXSourcesBuildPhase;files=(HF,);}; HF={isa=PBXBuildFile;fileRef=HCFILE;}; HCFILE={isa=PBXFileReference;path=helper.c;sourceTree=SOURCE_ROOT;};
+        SERVICE={isa=PBXNativeTarget;name=Service;productType=com.apple.product-type.xpc-service;productReference=SP;buildPhases=(SS,);buildConfigurationList=SX;};
+        SP={isa=PBXFileReference;path=Service.xpc;sourceTree=BUILT_PRODUCTS_DIR;}; SX={isa=XCConfigurationList;buildConfigurations=(SSET,);};
+        SSET={isa=XCBuildConfiguration;name=Release;buildSettings={PRODUCT_BUNDLE_IDENTIFIER=com.example.progress.service;INFOPLIST_FILE=Service.plist;CODE_SIGN_ENTITLEMENTS=Nested.entitlements;};};
+        SS={isa=PBXSourcesBuildPhase;files=(SF,);}; SF={isa=PBXBuildFile;fileRef=SCFILE;}; SCFILE={isa=PBXFileReference;path=service.c;sourceTree=SOURCE_ROOT;};
+        HD={isa=PBXTargetDependency;target=H;}; SD={isa=PBXTargetDependency;target=SERVICE;};
+        HBF={isa=PBXBuildFile;fileRef=HP;}; SBF={isa=PBXBuildFile;fileRef=SP;};
+        LOGIN={isa=PBXCopyFilesBuildPhase;dstSubfolderSpec=1;dstPath=Contents/Library/LoginItems;files=(HBF,);};
+        XPC={isa=PBXCopyFilesBuildPhase;dstSubfolderSpec=16;dstPath="$(CONTENTS_FOLDER_PATH)/XPCServices";files=(SBF,);};
+    "#).replace("targets = (HOST,EXT,)", "targets = (HOST,EXT,H,SERVICE,)")
+       .replace("main.m", "main.c").replace("SDKROOT = iphoneos", "SDKROOT = macosx")
+       .replace("IPHONEOS_DEPLOYMENT_TARGET", "MACOSX_DEPLOYMENT_TARGET")
+       .replace("SRC,DATA,EMBED,", "SRC,DATA,EMBED,LOGIN,XPC,").replace("dependencies = (D,);", "dependencies = (D,HD,SD,);");
+    let project = root.join("Sample.xcodeproj");
+    fs::write(project.join("project.pbxproj"), &pbx).unwrap();
+    let plan = build(
+        &project,
+        &[
+            "--target",
+            "Example",
+            "--plan",
+            "--triple",
+            "universal-apple-macosx13.0",
+        ],
+        true,
+    );
+    assert_eq!(plan["project"]["xpc_services"][0]["name"], "Service");
+    assert_eq!(plan["project"]["helper_apps"][0]["name"], "Helper");
+    let app = root.join("SignedNested.app");
+    build(
+        &project,
+        &[
+            "--target",
+            "Example",
+            "--triple",
+            "universal-apple-macosx13.0",
+            "--sdk",
+            root.to_str().unwrap(),
+            "--mac-signing",
+            "ad-hoc",
+            "--mac-entitlements",
+            entitlements.to_str().unwrap(),
+            "--output",
+            app.to_str().unwrap(),
+        ],
+        true,
+    );
+    xapp_signer::verify_macos_app(&app).unwrap();
+    for (bundle, name) in [
+        ("Library/LoginItems/Helper.app", "Helper"),
+        ("XPCServices/Service.xpc", "Service"),
+        ("PlugIns/ProgressWidget.appex", "ProgressWidget"),
+    ] {
+        let bundle = app.join("Contents").join(bundle).join("Contents");
+        assert!(bundle.join("_CodeSignature/CodeResources").is_file());
+        let data = fs::read(bundle.join("MacOS").join(name)).unwrap();
+        let goblin::mach::Mach::Fat(fat) = goblin::mach::Mach::parse(&data).unwrap() else {
+            panic!("expected universal binary")
+        };
+        assert_eq!(fat.narches, 2);
+    }
+}
+
+#[test]
+fn generated_project_preserves_package_modules_and_plugins() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    for dir in ["Sources/Client", "Sources/Support", "Plugins/Labels"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    fs::write(
+        root.join("Package.swift"),
+        r#"// swift-tools-version: 6.1
+import PackageDescription
+let package=Package(name:"Client",platforms:[.iOS("17.0")],
+    products:[.library(name:"Client",targets:["Client","Support"])],
+    targets:[.target(name:"Client",dependencies:["Support"],plugins:[.plugin(name:"Labels")]),
+             .target(name:"Support"),.plugin(name:"Labels",capability:.buildTool())])
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("xtool.yml"),
+        "version: 1\nbundleID: org.example.client\nproduct: Client\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Sources/Client/App.swift"),
+        "import Support\n@main struct Client { static func main(){print(message)} }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Sources/Support/Support.swift"),
+        "public let message = 42",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Plugins/Labels/Labels.swift"),
+        r#"import PackagePlugin
+@main struct Labels: BuildToolPlugin {
+    func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] {
+        fatalError("Generation must not execute a plugin")
+    }
+}"#,
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_xapp-signer"))
+        .current_dir(root)
+        .args(["tools", "xcode", "xtool.yml", "Export.xcodeproj"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::write(root.join("Package.swift"), "fatalError()").unwrap();
+    let plan = build(
+        &root.join("Export.xcodeproj"),
+        &["--plan", "--scheme", "Client", "--configuration", "Release"],
+        true,
+    );
+    assert_eq!(plan["project"]["configuration"], "Release");
+    assert_eq!(plan["project"]["blockers"], json!([]));
+    assert_eq!(plan["project"]["app"]["packages"][0]["product"], "Client");
+    assert_eq!(plan["needsSwiftPM"], true);
+    assert_eq!(plan["manifestEvaluated"], false);
 }

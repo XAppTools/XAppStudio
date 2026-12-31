@@ -10,6 +10,8 @@ use std::env;
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Schema {
     version: u32,
+    scheme: Option<String>,
+    project: Option<PathBuf>,
     #[serde(rename = "orgID")]
     org: Option<String>,
     #[serde(rename = "bundleID")]
@@ -42,7 +44,7 @@ pub(super) fn matches(path: &Path) -> bool {
         n.eq_ignore_ascii_case("Package.swift") || n.eq_ignore_ascii_case("xtool.yml")
     })
 }
-fn products(root: &Path) -> Result<(Vec<String>, Option<String>)> {
+fn products(root: &Path, destination: Destination) -> Result<(Vec<String>, Option<String>)> {
     let out = run(
         swift_command(true)?
             .current_dir(root)
@@ -64,7 +66,10 @@ fn products(root: &Path) -> Result<(Vec<String>, Option<String>)> {
         .collect();
     let version = dump["platforms"]
         .as_array()
-        .and_then(|list| list.iter().find(|p| p["platformName"] == "ios"))
+        .and_then(|list| {
+            list.iter()
+                .find(|p| p["platformName"] == destination.family())
+        })
         .and_then(|p| p["version"].as_str())
         .map(str::to_owned);
     Ok((names, version))
@@ -76,8 +81,6 @@ pub(super) fn plan(args: &BuildArgs, evaluate: bool) -> Result<Plan> {
         .parent()
         .context(crate::tr!("Cartella progetto assente"))?
         .to_owned();
-    local(&root, Path::new("Package.swift"))
-        .context(crate::tr!("Serve Package.swift accanto a xtool.yml"))?;
     let file = local(&root, Path::new("xtool.yml"))
         .context(crate::tr!("Seleziona un pacchetto con xtool.yml"))?;
     let spec: Schema = serde_yaml_ng::from_slice(&fs::read(file)?)
@@ -86,6 +89,44 @@ pub(super) fn plan(args: &BuildArgs, evaluate: bool) -> Result<Plan> {
         spec.version == 1,
         crate::tr!("Versione xtool.yml non supportata")
     );
+    let mut container = spec.project;
+    if container.is_none() && !root.join("Package.swift").try_exists()? {
+        for suffix in ["xcworkspace", "xcodeproj"] {
+            let mut candidates = vec![];
+            for entry in fs::read_dir(&root)? {
+                let p = entry?.path();
+                if project::suffix(&p) == suffix && p.is_dir() {
+                    candidates.push(p)
+                }
+            }
+            ensure!(
+                candidates.len() <= 1,
+                "Multiple Xcode containers. Set project in xtool.yml"
+            );
+            if let Some(p) = candidates.pop() {
+                container = Some(p);
+                break;
+            }
+        }
+    }
+    if let Some(path) = container {
+        let project = local(&root, &path)?;
+        ensure!(
+            matches!(project::suffix(&project), "xcodeproj" | "xcworkspace") && project.is_dir(),
+            "Select an Xcode project or workspace in xtool.yml"
+        );
+        return open(&BuildArgs {
+            project,
+            scheme: args.scheme.clone().or(spec.scheme),
+            ..args.clone()
+        });
+    }
+    ensure!(
+        spec.scheme.is_none() && args.scheme.is_none(),
+        "Scheme selection requires an Xcode project or workspace"
+    );
+    local(&root, Path::new("Package.swift"))
+        .context(crate::tr!("Serve Package.swift accanto a xtool.yml"))?;
     let config = args
         .configuration
         .clone()
@@ -94,8 +135,9 @@ pub(super) fn plan(args: &BuildArgs, evaluate: bool) -> Result<Plan> {
         matches!(config.as_str(), "Debug" | "Release"),
         crate::tr!("Per SwiftPM usa Debug o Release")
     );
+    let destination = args.destination()?.0;
     let (names, minimum) = if evaluate {
-        products(&root)?
+        products(&root, destination)?
     } else {
         (vec![], None)
     };
@@ -134,11 +176,11 @@ pub(super) fn plan(args: &BuildArgs, evaluate: bool) -> Result<Plan> {
             ("GENERATE_INFOPLIST_FILE".into(), "YES".into()),
             ("TARGETED_DEVICE_FAMILY".into(), "1,2".into()),
             (
-                "IPHONEOS_DEPLOYMENT_TARGET".into(),
+                destination.deployment().into(),
                 minimum.clone().unwrap_or_else(|| "13.0".into()),
             ),
         ]);
-        if !extension {
+        if !extension && !destination.mac() {
             settings.insert(
                 "INFOPLIST_KEY_UILaunchScreen_Generation".into(),
                 "YES".into(),
@@ -215,12 +257,15 @@ pub(super) fn plan(args: &BuildArgs, evaluate: bool) -> Result<Plan> {
     }
     project::validate_extensions(&app, &extensions)?;
     Ok(Plan {
+        swift_package: true,
         root,
         configuration: config,
         package_lock: None,
         static_libraries: vec![],
         app,
         extensions,
+        xpc_services: vec![],
+        helper_apps: vec![],
         blockers,
     })
 }
@@ -236,33 +281,45 @@ fn manifest(root: &Path, target: &Target) -> Result<String> {
         crate::tr!("Percorso SwiftPM non valido")
     );
     let ext = if target.extension {
-        r#".linkedFramework("Foundation"), .unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain", "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../../Frameworks"]),"#
+        r#".linkedFramework("Foundation"), .unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"]),"#
     } else {
         ""
     };
+    let runpaths = target
+        .framework_runpaths()
+        .into_iter()
+        .map(|path| format!(r#".unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "{path}"])"#))
+        .collect::<Vec<_>>()
+        .join(",\n      ");
     Ok(format!(
         r#"// swift-tools-version: 6.0
 import PackageDescription
 let package = Package(
   name: "XAppBuild",
-  platforms: [.iOS("{}")],
+  platforms: [.{}("{}")],
   dependencies: [.package(name: "LocalSource", path: "{path}")],
   targets: [.executableTarget(
     name: "XAppEntry",
     dependencies: [.product(name: "{}", package: "LocalSource")],
     linkerSettings: [
       {ext}
-      .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/Frameworks"])
+      {runpaths}
     ]
   )]
 )
 "#,
-        target.minimum, target.product
+        if target.destination.mac() {
+            "macOS"
+        } else {
+            "iOS"
+        },
+        target.minimum,
+        target.product
     ))
 }
 
 pub(super) fn build(plan: &Plan, app: &Path, args: &BuildArgs) -> Result<()> {
-    let sdk = compiler::device_sdk(plan, args.sdk.as_deref())?;
+    let sdk = compiler::device_sdk(plan, args)?;
     let installed = env::var_os("XAPP_SWIFT_SDK");
     ensure!(
         sdk.is_some() || installed.is_some(),
@@ -297,13 +354,20 @@ pub(super) fn build(plan: &Plan, app: &Path, args: &BuildArgs) -> Result<()> {
             ]);
         if let Some(path) = &sdk {
             super::super::sdk::configure(&mut cmd, &path.root, true);
-            path.swift_link(&mut cmd, &target.minimum, true)?;
+            path.swift_link(&mut cmd, &target.minimum, true, target.destination)?;
             cmd.arg("--triple")
-                .arg(format!("arm64-apple-ios{}", target.minimum))
+                .arg(target.destination.triple(&target.minimum))
                 .arg("--sdk")
                 .arg(&path.root);
         } else if let Some(id) = &installed {
             cmd.arg("--swift-sdk").arg(id);
+            if args.triple.is_some() {
+                cmd.arg("--triple")
+                    .arg(target.destination.triple(&target.minimum));
+            }
+        }
+        if target.destination.mac() {
+            cmd.args(["-Xlinker", "-no_adhoc_codesign"]);
         }
         swift_plugins(&mut cmd, true)?;
         if target.extension {
@@ -333,13 +397,16 @@ pub(super) fn build(plan: &Plan, app: &Path, args: &BuildArgs) -> Result<()> {
             let item = entry?;
             let path = item.path();
             match project::suffix(&path) {
-                "bundle" => {
-                    compiler::copy_bundle(&bin, &local(&bin, &path)?, &dir.join(item.file_name()))?
-                }
+                "bundle" => compiler::copy_bundle(
+                    &bin,
+                    &local(&bin, &path)?,
+                    &dir.join(item.file_name()),
+                    false,
+                )?,
                 "framework" | "dylib" => {
                     let path = local(&bin, &path)?;
-                    if packages::library(&path)?.1 {
-                        compiler::embed(&path, &dir)?;
+                    if packages::library(&path, target.destination)?.1 {
+                        compiler::embed(&path, &dir, target.destination, Some(&target.minimum))?;
                     }
                 }
                 "resources" => bail!(crate::tr!(

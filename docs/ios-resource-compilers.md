@@ -1,24 +1,56 @@
-# iOS resource compilers on Windows
+# Apple resource compilers on Windows and Linux
 
 Use [xactool](../../xactool/README.md) for asset catalogs and
-[xapp-ibtool](../../xibtool/README.md) for Interface Builder documents.
+[xibtool](../../xibtool/README.md) for Interface Builder documents.
 The executables use Rust and run offline. The rest of the iOS build still
 needs the SDK and the build tools for the application language.
+
+## macOS resources
+
+For a desktop project the builder passes `--platform macosx` and `--target-device mac` to xactool. Use a macOS application icon set or `.iconset` directory. The compiler writes PNG-backed ICNS representations and desktop plist metadata without iconutil. Use compatible Icon Composer resources as described in the [asset compiler guide](../../xactool/README.md). Desktop appearance and platform metadata come from inspected Apple-generated catalogs. A signed universal desktop fixture passed native image, color and icon loading. Complete visual parity remains open.
+
+The AppKit compiler writes supported keyed XIB graphs, including application owner, actions, outlets, main menus, window and panel templates, stock views, rounded push buttons, text fields, basic constraints and Cocoa bindings. Refer to the [xibtool guide](../../xibtool/README.md) for verified objects and restrictions. For unsupported AppKit documents, use precompiled resources or a compatible external host compiler selected with `XAPP_IBTOOL`. The bundled compiler writes modern AppKit storyboard packages for supported application, window and view controller scenes. A native storyboard fixture passed Apple signature verification and runtime loading. General segues and external references remain unsupported. Existing UIKit documents use the UIKit compiler path.
+
+The Metal compiler runs with the selected AIR triple for iPhone, simulator or macOS. A capability probe compiles and links a small shader before the build. The Windows discovery paths include the Metal Developer Tools installation's common, `ios/bin` or `macos/bin` folder. Use `XAPP_METAL` and `XAPP_METALLIB` to select compatible native tools. The builder passes validated Metal header search paths, macro definitions, supported language and debug settings and selected compiler flags. Each build compiles Metal sources again, including their current header dependencies. If the compiler advertises `-MD` and `-MF`, the builder records its dependency output in the debug log. Generated AIR files and generated or precompiled `.metallib` files must have the selected platform and compatible deployment version. The library check validates the `MTLB` header, section bounds, and each embedded AIR module's LLVM target triple. Use Apple tools to verify shader loading and execution on the target system.
+
+Core Data and Core ML use the shared resource compilers. Core ML output includes platform availability metadata. Verify compiled models and their predictions on the target operating system.
 
 ## Coverage
 
 | Previous implementation | Current Rust implementation | Full Apple compatibility |
 | --- | --- | --- |
 | PNG, JPEG, HEIF, SVG, single-page PDF | Adds TIFF and rendering intent at set and image level. Selects PDF and SVG sources per scale. Explicit bitmaps take priority. See [vector storage and library integration](../../xactool/README.md#library-integration). | Partial. PNG and TIFF support ICC conversion, alignment and slicing. Locale and hardware keys are available. 184 device configurations select variants by memory class, scale, gamut and GPU. Other models use family filtering. |
-| Chunked LZFSE | Linked BOM leaves and branches. Optional Deepmap2 lossless and indexed BGRA. | Partial. Opaque images can use a direct palette, one legacy Deepmap tile or reversible Deepmap2 prediction. Encoder choices can differ from Xcode. |
-| Single-row SpriteKit pages | Multiple shelves, edge extrusion and deterministic ordering by device, scale and name | Partial. APPL by default. Space optimization writes CoreUI sheets and links. Verify SpriteKit playback on iOS. |
+| Chunked LZFSE | Linked BOM leaves and branches. Shared sheets support Deepmap2 prediction, palettes and separate alpha. | The offline decoder checks four Deepmap2 modes. Other input sets can produce different encoder choices. |
+| Single-row SpriteKit pages | Multiple shelves, edge extrusion and deterministic ordering by device, scale and name | Partial. Space optimization and explicit iPhone plus iPad builds use CoreUI sprite links. Time optimization keeps APPL pages. CAR sprites support tagged packs and appearance variants. Verify SpriteKit playback on iOS. |
 | Embedded packs and explicit output specifications | Adds initial-install and prefetch priorities, HTTP(S) URL prefixes and reproducible embedded pack dates | Partial. Test remote delivery and NSBundleResourceRequest on iOS. |
 | Swift AssetKit skips texture and AR sets with warnings | Read tags, filter devices and generate supported symbols in mixed catalogs. Reject selected unsupported sets by default. Use [Swift compatibility mode](../../xactool/README.md#swift-assetkit-compatibility) to skip them. | Partial. Metal 2D and cube textures with automatic or explicit formats, standalone mipmaps, AR reference images and version 1 tracking maps. Apple runtime checks remain open. |
-| Icon Composer layers, glyphs and sticker packs | Adds localized sticker labels, hidden group metadata and Regular-M bitmap caches | Partial. Material defaults and rasterized effects can differ. Matching master paths can supply Regular-M. Space optimization groups glyph bitmaps by scale. The flattened icon uses approximate glass lighting, refraction and blur. |
+| Icon Composer layers, glyphs and sticker packs | Adds localized sticker labels, hidden group metadata and Regular-M bitmap caches | Partial. Material defaults and rasterized effects can differ. Matching master paths can supply Regular-M. Space optimization and shared sheets group glyph bitmaps by scale. The flattened icon uses approximate glass lighting, refraction and blur. |
 | Basic XIB controls and fixed launch or Flutter storyboards | Shared scene and XIB graphs. Navigation, tabs, splits, lists, forms, web views, transitions, actions, guides, traits, strings export and storyboard linking | Partial. See comparison below. No legacy NSKeyedArchiver writer, complete Apple CLI or device verification. |
 | Existing Xcode, xtool and .NET resource dispatch | Same compiler entry points. Tests inspect the localized storyboard and ODR priority in an IPA. The package check exercises the installed NIB compiler. | Partial. Full installer, CI runners, live GUI, .NET device builds and runtime behavior require separate checks. |
 
+## Core Data
+
+XAppStudio compiles a single model to a binary keyed archive in a `.mom` file. For a versioned model, it writes one archive per version and a `VersionInfo.plist` with entity hashes and model checksums. Set the current version in `.xccurrentversion`. The compiler uses the target module for class names that start with a period.
+
+The compiler supports attributes, relationships, inheritance, configurations, uniqueness constraints and basic indexes. It also supports fetch templates, fetched properties, comparison and compound predicates, and a subset of derived expressions. For versions with derived attributes, it omits the version hash and checksum entries and emits a warning. It rejects conditional indexes and expression indexes. It does not emit optimized `.omo` files, migration mappings or generated source classes. Verify store migration on the target device.
+
+The compiler adapts the MIT-licensed Paron Core Data implementation. Keep the [license notice](../crates/studio/src/commands/build/xcode/core_data/LICENSE-Paron) with distributions. The offline AppleCross comparison compiled all 114 model directories. All 115 decoded archive graphs matched after resolving object references and comparing unordered collections by content. All 107 available version plists matched by value. No model archive matched byte for byte. This check does not verify object identity, runtime loading or the missing derived version hashes.
+
+## Core ML
+
+See the [native compiler](../../xcoreml/README.md) for ML Programs, specification archives, tree ensembles and pipelines. Its offline reference check reports binary, MIL and metadata differences separately.
+
 ## Reference comparison
+
+For xactool, run the [offline catalog comparison](../../xactool/README.md#offline-apple-catalog-comparison). Explicit iPhone plus iPad builds share image and icon sheets unless time optimization is active. All 82 reference catalogs match in 1,683 complete CSI records, 835 links and 308 decoded bitmaps, including 194 Deepmap2 bitmaps. All 82 complete CAR files differ. Test rendering on Apple hardware separately.
+
+
+For iOS 26 and 27, see the [measured compatibility](../../xibtool/README.md#measured-compatibility)
+and the capture commands. The seven versioned examples match Xcode 26.6
+and 27.1 byte for byte. All 95 reference storyboard indexes in
+StoryboardSample match. The strict comparison still reports NIB
+differences on both targets and three extra files on target 26. UIKit loading checks cover Panel, Adaptive and Launch
+on the iOS 26.5 and 27.1 simulators.
 
 The [compiler instructions](../../xibtool/README.md) describe directory
 compilation and linking. The linker accepted the 47 top-level storyboard
@@ -121,7 +153,9 @@ and geometry. The compiler verifies the record checksum before reuse
 and rebuilds damaged records. It always regenerates catalog keys and
 the BOM. Separate temporary build roots do not share these records.
 
-## Catalog reference comparison
+## Earlier catalog measurements
+
+The following Paron and optimization measurements predate the shared encoder. See the offline catalog comparison above for current results with default optimization.
 
 We compiled the public [Paron AssetsSample](https://github.com/matinzd/paron/tree/aac3ec4d8b4862f3747270d1fc4bf6e663450cc8/fixtures/AssetsSample) on Windows.
 The rendition key for Sample uses identifier 8264. KEYFORMAT and the
@@ -131,7 +165,7 @@ for the payload length. The complete rendition occupies 387 bytes in
 Rust and 357 bytes in the reference. Compression and container metadata
 differ. This comparison covers one image.
 
-## Simulator reference checks
+### Earlier simulator and device checks
 
 The [public catalogs and expected results](https://github.com/apple-cross-toolchain/rules_applecross/tree/5dccd7e3705ec975fbf290852fe3e15d886368e4/tests)
 include two texture cases under `actool_vector`. Compile `texture` and

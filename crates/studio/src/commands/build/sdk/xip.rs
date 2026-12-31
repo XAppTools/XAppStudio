@@ -240,6 +240,26 @@ type Index = BTreeMap<String, Item>;
 fn octal(field: &[u8]) -> Result<u64> {
     Ok(u64::from_str_radix(std::str::from_utf8(field)?, 8)?)
 }
+fn desktop_sdk(path: &str) -> bool {
+    path.strip_prefix("Platforms/MacOSX.platform/Developer/SDKs/")
+        .and_then(|p| p.split_once('/'))
+        .is_some_and(|(key, file)| {
+            // macOS ships Unix manual pages and scripts with non-portable names.
+            // Only index compiler inputs. Validate every selected component below.
+            key.starts_with("MacOSX")
+                && key.ends_with(".sdk")
+                && (matches!(file, "SDKSettings.json" | "SDKSettings.plist")
+                    || [
+                        "usr/include/",
+                        "usr/lib/",
+                        "System/Library/Frameworks/",
+                        "System/Library/PrivateFrameworks/",
+                        "Library/Frameworks/",
+                    ]
+                    .iter()
+                    .any(|prefix| file.starts_with(prefix) || file == prefix.trim_end_matches('/')))
+        })
+}
 fn wanted(path: &str) -> bool {
     let sdk = path
         .strip_prefix(SDKS)
@@ -299,9 +319,11 @@ fn alias(path: &str, to: &str) -> Result<String> {
 /// operating-system link or interpret a link target as a local filesystem path.
 fn visit(
     index: &Index,
+    desktop: bool,
     key: &str,
     output: &str,
     depth: u8,
+    directories: &mut Vec<String>,
     budget: &mut usize,
     write: &mut impl FnMut(&str, u64) -> Result<()>,
 ) -> Result<()> {
@@ -312,10 +334,21 @@ fn visit(
     *budget -= 1;
     match index.get(key) {
         Some(Item::File(id)) => return write(output, *id),
-        Some(Item::Alias(target)) => return visit(index, target, output, depth + 1, budget, write),
+        Some(Item::Alias(target)) => {
+            return visit(
+                index,
+                desktop,
+                target,
+                output,
+                depth + 1,
+                directories,
+                budget,
+                write,
+            );
+        }
         None => {}
     }
-    if !wanted(key) {
+    if !(wanted(key) || desktop && desktop_sdk(key)) {
         // References to other platform SDKs are outside the device installation.
         return Ok(());
     }
@@ -324,14 +357,23 @@ fn visit(
         if let Some(Item::Alias(parent)) = index.get(&key[..pos]) {
             return visit(
                 index,
+                desktop,
                 &format!("{parent}{}", &key[pos..]),
                 output,
                 depth + 1,
+                directories,
                 budget,
                 write,
             );
         }
     }
+    // Some desktop framework include paths point back to a parent directory.
+    // Materialize the first level, never recurse into the same directory twice.
+    // Pure alias cycles still fail the depth check above.
+    if desktop && desktop_sdk(key) && directories.iter().any(|d| d == key) {
+        return Ok(());
+    }
+    directories.push(key.to_owned());
     let prefix = format!("{key}/");
     let mut found = false;
     for (child, _) in index.range(prefix.clone()..) {
@@ -341,13 +383,16 @@ fn visit(
         found = true;
         visit(
             index,
+            desktop,
             child,
             &format!("{output}/{suffix}"),
             depth + 1,
+            directories,
             budget,
             write,
         )?;
     }
+    directories.pop();
     ensure!(found, crate::tr!("Link SDK senza destinazione: {output}",));
     Ok(())
 }
@@ -469,6 +514,7 @@ pub(super) fn extract(
     dest: &Path,
     cancel: &AtomicBool,
     status: &dyn Fn(String),
+    desktop: bool,
 ) -> Result<()> {
     status(crate::tr!("Apertura Xcode.xip…").into());
     let mut spool = tempfile::tempfile().context(crate::tr!(
@@ -513,7 +559,7 @@ pub(super) fn extract(
             .trim_start_matches("./")
             .split_once(".app/Contents/Developer/")
             && app.starts_with("Xcode")
-            && wanted(path)
+            && (wanted(path) || (desktop && desktop_sdk(path)))
             && matches!(kind, 0o100000 | 0o120000)
         {
             ensure!(
@@ -548,25 +594,34 @@ pub(super) fn extract(
                 i * 100 / entries.len()
             ));
         }
-        visit(&entries, key, key, 0, &mut budget, &mut |key, id| {
-            check(cancel)?;
-            let &(offset, size) = data.get(&id).context(crate::tr!("Dati CPIO mancanti"))?;
-            written += size;
-            ensure!(
-                written <= 16u64 << 30,
-                crate::tr!("SDK oltre il limite di 16 GiB")
-            );
-            let out = dest.join(key);
-            fs::create_dir_all(out.parent().context(crate::tr!("Cartella SDK mancante"))?)?;
-            let mut file =
-                fs::File::create_new(&out).with_context(|| crate::tr!("Creazione di {key}",))?;
-            input.seek(SeekFrom::Start(offset))?;
-            ensure!(
-                io::copy(&mut (&mut input).take(size), &mut file)? == size,
-                crate::tr!("File SDK incompleto")
-            );
-            Ok(())
-        })?;
+        visit(
+            &entries,
+            desktop,
+            key,
+            key,
+            0,
+            &mut Vec::new(),
+            &mut budget,
+            &mut |key, id| {
+                check(cancel)?;
+                let &(offset, size) = data.get(&id).context(crate::tr!("Dati CPIO mancanti"))?;
+                written += size;
+                ensure!(
+                    written <= 16u64 << 30,
+                    crate::tr!("SDK oltre il limite di 16 GiB")
+                );
+                let out = dest.join(key);
+                fs::create_dir_all(out.parent().context(crate::tr!("Cartella SDK mancante"))?)?;
+                let mut file = fs::File::create_new(&out)
+                    .with_context(|| crate::tr!("Creazione di {key}",))?;
+                input.seek(SeekFrom::Start(offset))?;
+                ensure!(
+                    io::copy(&mut (&mut input).take(size), &mut file)? == size,
+                    crate::tr!("File SDK incompleto")
+                );
+                Ok(())
+            },
+        )?;
     }
     Ok(())
 }

@@ -34,7 +34,7 @@ use xapp_signer::commands::device::debug::personal::Inventory;
 use xapp_signer::commands::device::debug::preparation::Profile;
 use xapp_signer::commands::{
     account,
-    build::{self, BuildArgs, Component},
+    build::{self, BuildArgs, Component, MacSigningMode},
     entitlements::Rights,
     sign::{Phase, SignArgs},
 };
@@ -42,13 +42,24 @@ use xapp_signer::commands::{
 const MARK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mark.png"));
 
 fn main() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--renew-usb")) {
+        let result = (|| -> anyhow::Result<()> {
+            xapp_signer::i18n::init()?;
+            let data = std::env::args()
+                .nth(2)
+                .ok_or_else(|| anyhow::anyhow!("Missing renewal data"))?;
+            tokio::runtime::Runtime::new()?.block_on(xapp_signer::commands::renewal::run(&data))
+        })();
+        std::process::exit(i32::from(result.is_err()));
+    }
     if let Err(e) = xapp_signer::i18n::init() {
         show_error(&format!(
             "{} {e}",
             xapp_signer::tr!("Controlla la lingua nelle impostazioni.")
         ));
     }
-    let _ = rustls::crypto::ring::default_provider().install_default();
     let result = single_instance::SingleInstance::new("xapp-signer-windows");
     if !matches!(&result,Ok(instance) if instance.is_single()) {
         show_error(if result.is_ok() {
@@ -104,7 +115,7 @@ impl std::fmt::Display for Phone {
             .0
             .get(self.0.len().saturating_sub(6)..)
             .unwrap_or_default();
-        write!(f, "iOS  /  USB  ·  …{suffix}")
+        write!(f, "iOS  ·  …{suffix}")
     }
 }
 
@@ -121,6 +132,7 @@ struct Preview {
 
 #[derive(Clone)]
 enum Msg {
+    Developer(view::developer::Event),
     Update(updates::Event),
     Settings,
     Language(xapp_signer::i18n::Language),
@@ -154,6 +166,16 @@ enum Msg {
     Apply,
     ChooseProject,
     TargetName(String),
+    Scheme(String),
+    Triple(String),
+    MacSigning(MacSigningMode),
+    MacIdentity(String),
+    MacEntitlements(String),
+    MacProvision(String),
+    MacHardenedRuntime(bool),
+    MacTimestamp(bool),
+    AppSdk(String),
+    AppOutput(String),
     Configuration(String),
     Analyze,
     Analysis(Result<String, String>),
@@ -161,6 +183,7 @@ enum Msg {
     Managed(bool),
     IosPackage(bool),
     IosVersion(String),
+    MacosVersion(String),
     PickSdk,
     Setup(sdk_dialog::Event),
     BrowseProject,
@@ -173,6 +196,7 @@ enum Msg {
     Hover(bool),
     Clear,
     Refresh,
+    Wifi(bool),
     Usb(Result<Vec<Phone>, String>),
     Select(Phone),
     Login,
@@ -245,6 +269,7 @@ struct Renewal {
 
 #[derive(Default)]
 struct App {
+    developer: view::developer::Panel,
     updates: updates::State,
     update_notice: bool,
     schedules: schedules::Panel,
@@ -267,6 +292,7 @@ struct App {
     file: Option<Preview>,
     hover: bool,
     phones: Vec<Phone>,
+    wifi: bool,
     selected: Option<Phone>,
     scanning: bool,
     usb_error: Option<String>,
@@ -314,7 +340,7 @@ impl App {
             Task::perform(account::selected_email(), |r| {
                 Msg::Account(r.map_err(|e| e.to_string()))
             }),
-            Task::perform(worker::usb(), Msg::Usb),
+            Task::perform(worker::usb(false), Msg::Usb),
         ];
         if let Some(path) = std::env::args_os().nth(1) {
             tasks.push(Task::done(Msg::Open(path.into())));

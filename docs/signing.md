@@ -1,8 +1,21 @@
-# Sign and renew an IPA
+# Sign Apple application bundles
 
 [← XAppStudio](../README.md)
 
 [Signing methods](#signing-methods-in-the-gui) · [Personal Team](#personal-team-in-the-gui) · [Sign-in and privacy](#sign-in-and-installation) · [Automatic renewal](#optional-usb-renewal) · [Diagnostics](#diagnostics)
+
+Use [App Store Connect team keys](developer-tools.md#app-store-connect) to check API access, manage profiles or sign an IPA from the CLI with an automatically issued development certificate or an existing PEM identity. API signing can register devices and bundle IDs even during export. Use `account teams --json` to inspect teams for the selected Apple ID.
+
+## Sign a macOS application
+
+Choose the signing mode during the macOS project build. Use `--mac-signing unsigned`, `--mac-signing ad-hoc` or `--mac-signing identity`. The build signs the staged desktop bundle after all architecture slices are assembled. It verifies the Mach-O signatures and sealed resources before publishing the app or ZIP.
+
+```sh
+xapp-signer build Desktop.xcodeproj --triple universal-apple-macosx13.0 --sdk /path/to/MacOSX.sdk --mac-signing ad-hoc --mac-entitlements Desktop.entitlements --mac-hardened-runtime --output Desktop.app
+xapp-signer build Desktop.xcodeproj --triple arm64-apple-macosx13.0 --sdk /path/to/MacOSX.sdk --mac-signing identity --mac-identity DeveloperID.p12 --mac-entitlements Desktop.entitlements --mac-hardened-runtime --output Desktop.zip
+```
+
+Use a compatible Apple Development or Developer ID Application certificate with its private key in the PKCS#12 file. Set the password in the `XAPP_MAC_P12_PASSWORD` environment variable when required. For protected capabilities select an authorized macOS provisioning profile with `--mac-provision`. The build uses the target's entitlements when you omit `--mac-entitlements`. It applies entitlement plists from embedded executable targets in the project. Run `xapp-signer tools verify-macos Desktop.app` for local verification. Set `--mac-timestamp` to request a secure timestamp using the Apple timestamp service. The offline checks do not verify Gatekeeper, Apple certificate trust or notarization. Verify a distributed app with `codesign --verify --deep --strict --verbose=2` and test launch on macOS.
 
 ## First installation
 
@@ -75,7 +88,7 @@ The panel also reads local metadata for paid teams. It checks neither Apple’s 
 
 ## Optional USB renewal
 
-Install PowerShell 7.2 or later. Check that `pwsh` is on PATH. On Linux, use a systemd user session. Launch the GUI from the AppImage, a `make install` installation or `dist` in the source tree. Keep the program at the same path. Remove renewals before moving it.
+Automatic renewal runs in Rust. On Windows, use Task Scheduler. On Linux, use a systemd user session. Launch the GUI from the AppImage, a `make install` installation or the platform directory in the source tree (`dist/windows` or `dist/linux`). Keep the program at the same path. Remove renewals before moving it.
 
 1. On Home, sign in with **Apple ID**, select the iPhone and open a local IPA. You can also build a project that generates an IPA. Keep the file at a stable path.
 2. Select the gear in the upper-right corner of Home. In **Settings**, below **Language**, go to **Automatic renewal** and select **Enable…**. Check the path and iPhone. Renewal uses the Apple session selected at signing time.
@@ -84,17 +97,19 @@ Install PowerShell 7.2 or later. Check that `pwsh` is on PATH. On Linux, use a s
 
 Connect the iPhone over USB. The standard schedule renews every six days from registration at 19:00. With login checks enabled, the system checks the date in the background without opening the GUI. Starting six days after activation or the last successful automatic renewal, it retries at every login and daily at 19:00 until successful. The schedule determines the date. The check does not read profile expirations on the phone. Sign in again or select a team manually if Apple requests it.
 
-On Linux, session startup checks run when the systemd user manager starts. A second login does not restart a manager that stayed active between sessions. To list AppImage renewals, use `./XApp-Signer-linux-x86_64.AppImage --xapp-install -ListSchedules`.
+On Linux, session startup checks run when the systemd user manager starts. A second login does not restart a manager that stayed active between sessions. To list AppImage renewals, use `./XApp-Signer-linux-x86_64.AppImage --cli renewal list`.
 
-From the project root, `install.ps1 -Ipa` inspects the package. Add `-Install` to sign and install or `-Schedule` to schedule renewal. Add `-AtLogon` to the schedule for login checks. Use `-ListSchedules` to list tasks and `-RemoveSchedule` with the task name to remove one.
+Before upgrading from script-based renewals, remove the old schedules in Settings. Create them again after the update. The new scheduler lists only native jobs for this installation.
 
-~~~powershell
-.\dist\xapp-signer.exe devices --show-udid
-.\install.ps1 -Ipa .\App.ipa -Schedule -AtLogon -Udid '00000000-0000000000000000' -WhatIf
-.\install.ps1 -ListSchedules
+For the CLI, run these commands from the Windows source tree. Use `--at-logon` for login checks. Add `--allow-missing-multicast` only if you accept a profile without multicast.
+
+~~~text
+.\dist\windows\xapp-signer.exe devices --show-udid
+.\dist\windows\xapp-signer.exe renewal add .\App.ipa --at-logon --udid 00000000-0000000000000000 --dry-run
+.\dist\windows\xapp-signer.exe renewal list
 ~~~
 
-Replace the placeholder with the actual UDID. Remove -WhatIf only when ready to register the renewal. Keep the original IPA at a trusted path. The schedule uses the file at that path at run time.
+Replace the placeholder with the actual UDID. Omit `--dry-run` to register the renewal. Use `renewal remove "XApp Signer - 0123456789AB"` with the name from `renewal list` to remove it. Keep the original IPA at a trusted path. The schedule uses the file at that path at run time.
 
 ## Sign-in and installation
 
@@ -103,7 +118,7 @@ On Windows and Linux, XAppStudio runs Anisette on your PC by default. At first l
 **Optional remote Mac**. If you agree to use an external service, select **Use Anisette on a remote Mac** in the sign-in window or run the following command.
 
 ```powershell
-.\dist\xapp-signer.exe account login --remote-mac
+.\dist\windows\xapp-signer.exe account login --remote-mac
 ```
 
 The `mac-ani.jkcoxson.com` service receives an Anisette identifier and ADI provisioning data. Only Apple receives sign-in requests, two-factor verification and team signing requests. The IPA and private key stay on your PC during signing. This method requires no local Apple Music libraries.
@@ -113,9 +128,9 @@ XAppStudio saves your choice with the session after obtaining the token and read
 To prepare local Anisette before signing in, run one of these commands. The second reads the package from disk. The third also checks renewal after 35 seconds without displaying authentication data. These commands require no password. Initial provisioning, sign-in and profile registration require a connection to Apple.
 
 ```powershell
-.\dist\xapp-signer.exe anisette
-.\dist\xapp-signer.exe anisette --apk .\applemusic.apk
-.\dist\xapp-signer.exe anisette --check-rotation
+.\dist\windows\xapp-signer.exe anisette
+.\dist\windows\xapp-signer.exe anisette --apk .\applemusic.apk
+.\dist\windows\xapp-signer.exe anisette --check-rotation
 ```
 
 The local provider identifies the Apple Music libraries for Android even when loaded on Windows. For TLS connections, XApp includes [Apple Root CA and Apple Root CA G3](https://www.apple.com/certificateauthority/). It leaves Windows certificates unchanged. Checking renewal does not confirm Apple ID access or signing permissions.

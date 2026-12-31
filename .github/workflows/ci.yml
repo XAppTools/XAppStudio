@@ -44,7 +44,7 @@ jobs:
       - run: cargo fetch --locked --manifest-path ../xactool/Cargo.toml
       - run: cargo test --locked --offline --manifest-path ../xactool/Cargo.toml --test apple --test reference
       - run: cargo rustc --locked --offline --manifest-path ../xactool/Cargo.toml --lib --features swift --crate-type cdylib
-      - run: swift test --package-path ../xactool/swift -Xlinker -L -Xlinker "$PWD/../xactool/target/debug" -Xlinker -rpath -Xlinker "$PWD/../xactool/target/debug"
+      - run: swift test --package-path ../xactool/swift -Xlinker -L -Xlinker "$PWD/dist/target/debug" -Xlinker -rpath -Xlinker "$PWD/dist/target/debug"
 
   windows:
     strategy:
@@ -119,6 +119,15 @@ jobs:
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/xapp-dotnet
         run: ./package/toolchains.ps1 -Arch ${{ matrix.arch }}
+      - name: Test desktop project builds with packaged compilers
+        run: |
+          $bin = "$env:RUNNER_TEMP/xapp-tools/native/swift/LocalApp/Programs/Swift/Toolchains/6.4.4+NoAsserts/usr/bin"
+          $env:PATH = "$env:RUNNER_TEMP/xapp-tools/native/swift;$bin;$env:PATH"
+          $env:XAPP_CC = "$bin/clang.exe"
+          $env:XAPP_AR = "$bin/llvm-ar.exe"
+          $env:XAPP_ACTOOL = "$PWD/dist/windows/toolchain/assetkit/xactool.exe"
+          $env:XAPP_IBTOOL = "$PWD/dist/windows/toolchain/xibtool/xibtool.exe"
+          cargo test --locked --offline --profile windows --target ${{ matrix.target }} -p xapp-signer --test ios -- macos_ unsigned_desktop_binaries
       - name: Build Windows installer
         run: |
           $ErrorActionPreference = 'Stop'
@@ -143,7 +152,8 @@ jobs:
           $app = $metadata.packages | Where-Object name -eq 'xapp-signer'
           $out = ($messages | Where-Object { $_.package_id -eq $app.id -and $_.reason -eq 'build-script-executed' }).out_dir
           $files = $docs + @(
-              'install.ps1','setup-assets.ps1','setup-ibtool.ps1','toolchain\assetkit\xactool.exe'
+              'install.ps1','setup-assets.ps1','setup-xibtool.ps1',
+              'toolchain\assetkit\xactool.exe','toolchain\xibtool\xibtool.exe'
           )
           [void][IO.Directory]::CreateDirectory("$payload\dist")
           [void][IO.Directory]::CreateDirectory("$payload\crates")
@@ -151,7 +161,7 @@ jobs:
           foreach ($file in $files) {
               $dest = Join-Path $payload $file
               [void][IO.Directory]::CreateDirectory((Split-Path $dest))
-              $source = if ($file.StartsWith('crates\xsigner\')) { "..\$($file.Substring(7))" } else { $file }
+              $source = if ($file.StartsWith('crates\xsigner\')) { "..\$($file.Substring(7))" } elseif ($file.StartsWith('toolchain\')) { "dist\windows\$file" } else { $file }
               Copy-Item -LiteralPath $source -Destination $dest
           }
           foreach ($crate in 'xibtool','xactool') {
@@ -177,7 +187,7 @@ jobs:
       - name: Verify installation, update and removal
         run: |
           & ".\package\windows\verify.ps1"
-      - name: Verify first and offline builds without host compilers
+      - name: Verify first and offline iOS and macOS builds without host compilers
         run: ./package/verify-tools.ps1 -Cli "$env:RUNNER_TEMP/windows-package/payload/dist/xapp-signer.exe"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -244,30 +254,42 @@ jobs:
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/xapp-dotnet
         run: ./package/toolchains.ps1 -Arch ${{ matrix.arch }}
+      - name: Test desktop project builds with packaged compilers
+        run: |
+          export PATH="$RUNNER_TEMP/xapp-tools/native/swift/usr/bin:$PATH"
+          export XAPP_CC="$RUNNER_TEMP/xapp-tools/native/swift/usr/bin/clang"
+          export XAPP_AR="$RUNNER_TEMP/xapp-tools/native/swift/usr/bin/llvm-ar"
+          export XAPP_ACTOOL="$PWD/dist/linux/toolchain/assetkit/xactool"
+          export XAPP_IBTOOL="$PWD/dist/linux/toolchain/xibtool/xibtool"
+          cargo test --locked --offline -p xapp-signer --test ios -- macos_ unsigned_desktop_binaries
       - run: make linux PROFILE=release APPIMAGE=1
-      - name: Verify first and offline builds without host compilers
+      - name: Verify first and offline iOS and macOS builds without host compilers
         shell: pwsh
-        run: ./package/verify-tools.ps1 -Cli "dist/xapp-signer-linux-${{ matrix.arch }}"
+        run: ./package/verify-tools.ps1 -Cli "dist/linux/xapp-signer-linux-${{ matrix.arch }}"
       - name: Verify Linux tools, renewals and package
         run: |
           pwsh -NoProfile -File ./crates/studio/src/commands/build/dotnet/paths.tests.ps1
+          pwsh -NoProfile -File ./crates/studio/src/commands/build/dotnet/native-assets.tests.ps1
           pwsh -NoProfile -File ./crates/studio/src/commands/build/dotnet/runtime-image.tests.ps1
-          pwsh -NoProfile -File ./package/linux/renewals.tests.ps1
-          xvfb-run -a bash package/linux/verify.sh "dist/XApp-Signer-linux-${{ matrix.arch }}.AppImage"
+          xvfb-run -a bash package/linux/verify.sh "dist/linux/XApp-Signer-linux-${{ matrix.arch }}.AppImage"
       - run: |
-          dist/xapp-signer-linux-${{ matrix.arch }} --version
+          dist/linux/xapp-signer-linux-${{ matrix.arch }} --version
           if [ -n "$XAPP_RELEASE_VERSION" ]; then
-            test "$(dist/xapp-signer-linux-${{ matrix.arch }} --version)" = "xapp-signer $XAPP_RELEASE_VERSION"
+            test "$(dist/linux/xapp-signer-linux-${{ matrix.arch }} --version)" = "xapp-signer $XAPP_RELEASE_VERSION"
           fi
-          cd dist
+          cd dist/linux
+          cp ../SHA256SUMS-linux-${{ matrix.arch }} .
           sha256sum XApp-Signer-linux-*.AppImage xapp-signer-linux-* xapp-gui-linux-* >> SHA256SUMS-linux-${{ matrix.arch }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: XApp-Signer-linux-${{ matrix.arch }}
           if-no-files-found: error
           path: |
-            XAppStudio/dist/*
-            !XAppStudio/dist/XApp-Tools-*.tar.gz
+            XAppStudio/dist/linux/XApp-Signer-linux-*.AppImage
+            XAppStudio/dist/linux/xapp-signer-linux-*
+            XAppStudio/dist/linux/xapp-gui-linux-*
+            XAppStudio/dist/linux/SHA256SUMS-linux-*
+            XAppStudio/dist/linux/LICENSE
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: XApp-Signer-tools-linux-${{ matrix.arch }}

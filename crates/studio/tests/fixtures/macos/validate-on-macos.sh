@@ -70,6 +70,9 @@ check_bundle() {
     elif [ "$product" = MainMenu ]; then
         test "$(key "$info" NSMainNibFile)" = MainMenu
         test -e "$app/Contents/Resources/MainMenu.nib"
+    elif [ "$product" = StoryboardApp ]; then
+        test "$(key "$info" NSMainStoryboardFile)" = Main
+        test -f "$app/Contents/Resources/Base.lproj/Main.storyboardc/Info.plist"
     elif [ "$product" = AssetsApp ]; then
         test -f "$app/Contents/Resources/Assets.car"
         icon=$(key "$info" CFBundleIconFile)
@@ -129,7 +132,7 @@ probe() {
     grep '^XAPP_FIXTURE ' "$log"
 }
 
-for product in SwiftUIApp AssetsApp AppKitApp MainMenu LocalizedPackage FrameworkApp; do
+for product in SwiftUIApp AssetsApp AppKitApp MainMenu LocalizedPackage FrameworkApp StoryboardApp; do
     local_app="$apps/$product.app"
     echo "Checking local bundle and Mach-O files: $product"
     check_bundle "$local_app" "$product"

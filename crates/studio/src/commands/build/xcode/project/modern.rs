@@ -51,6 +51,27 @@ fn reference(value: &Json) -> Result<String> {
     Ok(parts.join("/"))
 }
 
+fn copy_destination(phase: &Json) -> Option<(&'static str, String)> {
+    let base = phase["bundle-base-path"].as_str()?;
+    let relative = phase["relative-path"].as_str().unwrap_or("");
+    // Apple's XCSchema.BundleBasePath defines contents-directory as the
+    // bundle's Contents directory and root as the bundle root.
+    match (base, relative) {
+        ("frameworks-directory", "") => Some(("10", String::new())),
+        ("plugins-directory", "") => Some(("13", String::new())),
+        ("contents-directory", "XPCServices" | "Library/LoginItems" | "Helpers") => {
+            Some(("1", format!("Contents/{relative}")))
+        }
+        ("root", "Contents/XPCServices" | "Contents/Library/LoginItems" | "Contents/Helpers") => {
+            Some(("1", relative.to_owned()))
+        }
+        ("build-products-directory", "$(CONTENTS_FOLDER_PATH)/XPCServices") => {
+            Some(("16", relative.to_owned()))
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn load(file: &Path) -> Result<Value> {
     let source = fs::read_to_string(file)?;
     let project: Json = json5::from_str(source.trim_start_matches('\u{feff}'))?;
@@ -108,19 +129,13 @@ pub(super) fn load(file: &Path) -> Result<Value> {
                 .as_str()
                 .or_else(|| phase["kind"].as_str())
                 .context(crate::tr!("Tipo fase mancante"))?;
+            let copy = (kind == "copy").then(|| copy_destination(phase)).flatten();
             let isa = match kind {
                 "compile-sources" => "PBXSourcesBuildPhase",
                 "frameworks" => "PBXFrameworksBuildPhase",
                 "headers" => "PBXHeadersBuildPhase",
                 "resources" => "PBXResourcesBuildPhase",
-                "copy"
-                    if matches!(
-                        phase["bundle-base-path"].as_str(),
-                        Some("plugins-directory" | "frameworks-directory")
-                    ) && phase["relative-path"].as_str().unwrap_or("").is_empty() =>
-                {
-                    "PBXCopyFilesBuildPhase"
-                }
+                "copy" if copy.is_some() => "PBXCopyFilesBuildPhase",
                 "script" => "PBXShellScriptBuildPhase",
                 other => other,
             };
@@ -164,16 +179,13 @@ pub(super) fn load(file: &Path) -> Result<Value> {
                     other => bail!(crate::tr!("Ambito script sconosciuto: {other}",)),
                 });
             }
-            if isa == "PBXCopyFilesBuildPhase" {
-                graph
+            if let Some((destination, path)) = copy {
+                let phase_node = graph
                     .nodes
                     .get_mut(&id)
-                    .context(crate::tr!("Fase assente"))?["dstSubfolderSpec"] =
-                    json!(if phase["bundle-base-path"] == "frameworks-directory" {
-                        "10"
-                    } else {
-                        "13"
-                    });
+                    .context(crate::tr!("Fase assente"))?;
+                phase_node["dstSubfolderSpec"] = json!(destination);
+                phase_node["dstPath"] = json!(path);
             }
             let mut reference = format!("{name}/{kind}");
             if let Some(label) = phase["name"].as_str() {

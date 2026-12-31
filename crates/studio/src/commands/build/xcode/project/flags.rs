@@ -99,7 +99,15 @@ pub(super) fn flags(root: &Path, target: &mut Target, blockers: &mut Vec<String>
             if path.is_empty() {
                 continue;
             }
-            let dir = local(root, Path::new(&path)).with_context(|| format!("{key}: {path}"))?;
+            let sdk = target
+                .settings
+                .get("SDKROOT")
+                .map(Path::new)
+                .filter(|sdk| target.destination.mac() && sdk.is_absolute() && sdk.is_dir());
+            let base = sdk
+                .filter(|sdk| Path::new(&path).starts_with(sdk))
+                .unwrap_or(root);
+            let dir = local(base, Path::new(&path)).with_context(|| format!("{key}: {path}"))?;
             ensure!(
                 dir.is_dir(),
                 crate::tr!("Cartella attesa per {key}: {path}",)
@@ -119,6 +127,16 @@ pub(super) fn flags(root: &Path, target: &mut Target, blockers: &mut Vec<String>
                 .insert(k.into(), local(root, Path::new(&header))?);
         }
     }
+    if target.destination.mac() && target.dynamic_framework {
+        let module_map = resolve(&target.settings, "MODULEMAP_FILE", "")?;
+        if !module_map.is_empty() {
+            let source = local(root, Path::new(&module_map))?;
+            ensure!(source.is_file(), "MODULEMAP_FILE must name a file");
+            target
+                .framework_files
+                .insert(PathBuf::from("Modules/module.modulemap"), source);
+        }
+    }
     let mut opts = words(&resolve(&target.settings, "OTHER_LDFLAGS", "")?)?.into_iter();
     let mut link = vec![];
     while let Some(arg) = opts.next() {
@@ -129,6 +147,13 @@ pub(super) fn flags(root: &Path, target: &mut Target, blockers: &mut Vec<String>
                     .context(crate::tr!("Nome del framework mancante"))?;
                 file_name(&fw)?;
                 target.frameworks.insert(fw);
+            }
+            "-weak_framework" => {
+                let fw = opts
+                    .next()
+                    .context(crate::tr!("Nome del framework mancante"))?;
+                file_name(&fw)?;
+                link.extend([arg, fw]);
             }
             "-ObjC" | "-all_load" | "-dead_strip" | "-no_deduplicate" => link.push(arg),
             _ if arg.starts_with("-l")
@@ -144,6 +169,38 @@ pub(super) fn flags(root: &Path, target: &mut Target, blockers: &mut Vec<String>
     }
     if !link.is_empty() {
         target.flags.insert("OTHER_LDFLAGS".into(), link);
+    }
+    if target.destination.mac()
+        && let Some(paths) = target.settings.get("LD_RUNPATH_SEARCH_PATHS")
+    {
+        let mut runpaths = Vec::new();
+        for path in words(paths)? {
+            let path = expand(&path, &target.settings)?;
+            if path.is_empty() {
+                continue;
+            }
+            if path.starts_with("@executable_path/")
+                || path.starts_with("@loader_path/")
+                || matches!(
+                    path.as_str(),
+                    "@executable_path" | "@loader_path" | "/usr/lib/swift"
+                )
+            {
+                if !runpaths.contains(&path) {
+                    runpaths.push(path);
+                }
+            } else {
+                blockers.push(format!(
+                    "{}: non-portable LD_RUNPATH_SEARCH_PATHS entry {path}",
+                    target.name
+                ));
+            }
+        }
+        if !runpaths.is_empty() {
+            target
+                .flags
+                .insert("LD_RUNPATH_SEARCH_PATHS".into(), runpaths);
+        }
     }
     Ok(())
 }

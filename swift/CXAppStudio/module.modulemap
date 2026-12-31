@@ -1,0 +1,4 @@
+module CXAppStudio {
+    header "xapp.h"
+    export *
+}
