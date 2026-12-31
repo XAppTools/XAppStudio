@@ -93,12 +93,12 @@ The engine plans each architecture independently, resolves a common SDK for univ
 | Dynamic libraries, frameworks and resource bundles | Standalone unsigned and embedded products, static archives and compatible XCFramework slices. Versioned frameworks preserve relative symbolic links. Resource bundles may contain resources without executable code. |
 | Application extensions | Desktop extension layout and runpaths. Classic PBX and JSON copy phases also support XPC services and login-item or Contents/Helpers applications. Nested code is signed before the main app. |
 | Desktop assets and icons | xactool macOS catalogs, desktop variants, ICNS and supported Icon Composer structures. Verify decoded images and runtime selection on macOS. |
-| AppKit interface documents | Supported keyed XIB graphs and modern storyboard packages for menus, window controllers and standalone view controllers. The compiler reports unsupported objects and relationships. |
+| AppKit interface documents | Supported keyed XIB graphs and modern storyboard packages for menus, window controllers, standalone view controllers, supported segue templates and external controller references. The compiler reports unsupported objects and relationships. |
 | Metal | Select the requested deployment triple. Probe the selected host tools before compiling. Use a compatible precompiled metallib where no native compiler is available. |
 | Universal output | FAT32 or FAT64 for two matching Mach-O slices. Static archives use LLVM lipo. Differing architecture-dependent resources and signed input slices are rejected. |
 | Signing | Unsigned, ad hoc or local identity with main and nested target entitlements. Secure timestamps require explicit opt-in. |
 
-Arbitrary nested helper graphs, standalone Swift archive module distribution, comprehensive AppKit object coverage and general storyboard segues and external references require additional work. See the [integration fixtures](../crates/studio/tests/fixtures/macos/README.md) for executable SwiftUI, AppKit, localized package, asset and framework examples and the macOS validation procedure.
+Arbitrary nested helper graphs, standalone Swift archive module distribution, comprehensive AppKit object coverage and controller relationships outside the verified forms require additional work. See the [integration fixtures](../crates/studio/tests/fixtures/macos/README.md) for executable SwiftUI, AppKit, localized package, asset and framework examples and the macOS validation procedure.
 
 ## Classic Xcode and Xcode 27
 
