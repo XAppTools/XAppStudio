@@ -10,6 +10,7 @@ struct FixtureApp {
             return localized.localizedString(forKey: "greeting", value: nil, table: nil)
         }
         guard fixture_platform_is_macos() != 0,
+              generatedValue == 42,
               greeting(in: "en") == "Direct package ready",
               greeting(in: "it") == "Pacchetto diretto pronto" else {
             fatalError("Missing SwiftPM localized resource bundle")
