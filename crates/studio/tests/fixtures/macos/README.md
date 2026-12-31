@@ -10,7 +10,7 @@ dependencies. The SwiftPM package lives in this directory.
 | AssetsApp | The named image and color load. The bundle contains a desktop icon. |
 | AppKitApp | The Objective-C AppKit delegate creates a window. C, C++17 with exceptions, and Objective-C++ code link and execute in the same process. |
 | MainMenu | NSApplicationMain loads the XIB and connects the delegate and Quit action. |
-| LocalizedPackage | The SwiftPM product links. English and Italian resources load. |
+| LocalizedPackage | The SwiftPM product links. English and Italian app resources and package resources load through `Bundle.module`. |
 | FrameworkApp | The embedded Swift framework loads. |
 | StoryboardApp | The compiled storyboard opens its window and connects its view controller and application delegate. |
 
