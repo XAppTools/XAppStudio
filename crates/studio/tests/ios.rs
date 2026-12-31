@@ -2413,13 +2413,71 @@ fn macos_universal_dylib_resource_bundle_and_zip() {
         fs::read_to_string(bundle.join("Contents/Resources/labels.txt")).unwrap(),
         "Hello"
     );
-    for output in [static_archive, dynamic_library] {
+    for output in [&static_archive, &dynamic_library] {
         let data = fs::read(output).unwrap();
         let goblin::mach::Mach::Fat(fat) = goblin::mach::Mach::parse(&data).unwrap() else {
             panic!("expected universal binary")
         };
         assert_eq!(fat.narches, 2);
     }
+    // Use the universal static library as an external XCFramework dependency.
+    // Apple-generated metadata has one macOS library with both architectures.
+    let xcframework = root.join("StaticKit.xcframework");
+    let mac_library = xcframework.join("macos-arm64_x86_64");
+    fs::create_dir_all(mac_library.join("Headers")).unwrap();
+    fs::copy(&static_archive, mac_library.join("libStaticKit.a")).unwrap();
+    fs::write(mac_library.join("Headers/Kit.h"), "int answer(void);\n").unwrap();
+    plist::to_file_xml(
+        xcframework.join("Info.plist"),
+        &json!({"AvailableLibraries":[
+            {"LibraryIdentifier":"ios-arm64","SupportedArchitectures":["arm64"],"SupportedPlatform":"ios","LibraryPath":"libStaticKit.a"},
+            {"LibraryIdentifier":"macos-arm64_x86_64","SupportedArchitectures":["arm64","x86_64"],"SupportedPlatform":"macos","LibraryPath":"libStaticKit.a","HeadersPath":"Headers"}
+        ]}),
+    )
+    .unwrap();
+    let external = root.join("External.xcodeproj");
+    fs::create_dir(&external).unwrap();
+    fs::write(
+        root.join("external.c"),
+        "#include \"Kit.h\"\nint main(void){return answer() == 42 ? 0 : 1;}\n",
+    )
+    .unwrap();
+    fs::write(external.join("project.xcproj"), json!({
+        "localizations":{"development":"en"},"configurations":["Release"],"default-configuration":"Release",
+        "build-settings":{"MACOSX_DEPLOYMENT_TARGET":"13.0","GENERATE_INFOPLIST_FILE":"YES","PRODUCT_BUNDLE_IDENTIFIER":"org.example.external"},
+        "files":[{"path":"external.c","target-membership":["External/compile-sources"]},
+            {"path":"StaticKit.xcframework","target-membership":["External/frameworks"]}],
+        "targets":[{"name":"External","product-type":"application","build-phases":["compile-sources","frameworks"]}]
+    }).to_string()).unwrap();
+    let external_app = root.join("External.app");
+    let report = build(
+        &external,
+        &[
+            "--triple",
+            "universal-apple-macosx13.0",
+            "--sdk",
+            root.to_str().unwrap(),
+            "--output",
+            external_app.to_str().unwrap(),
+        ],
+        true,
+    );
+    assert_eq!(report["architectures"], json!(["arm64", "x86_64"]));
+    for plan in report["architecturePlans"].as_array().unwrap() {
+        assert!(
+            plan["app"]["libraries"][0]
+                .as_str()
+                .unwrap()
+                .contains("macos-arm64_x86_64")
+        );
+        assert!(
+            plan["app"]["include_dirs"][0]
+                .as_str()
+                .unwrap()
+                .contains("macos-arm64_x86_64")
+        );
+    }
+    assert!(external_app.join("Contents/MacOS/External").is_file());
     #[cfg(unix)]
     {
         // A versioned framework uses real relative links on the Linux host.

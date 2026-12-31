@@ -15,6 +15,8 @@ on:
 
 env:
   XAPP_RELEASE_VERSION: ${{ inputs.release_version }}
+  CARGO_BUILD_JOBS: '2'
+  RUST_TEST_THREADS: '2'
 
 permissions:
   contents: read
