@@ -90,15 +90,15 @@ The engine plans each architecture independently, resolves a common SDK for univ
 | --- | --- |
 | Native C-family and Swift app targets | ARM64 and Intel destinations. SwiftUI and AppKit compile and link with an authorized SDK. SwiftUI and programmatic AppKit fixture launches passed on macOS. |
 | Xcode workspaces, SwiftPM and static dependency libraries | Shared planner and linker. SwiftPM requires a working host build backend. The LocalizedPackage fixture compiled and linked for ARM64, Intel and universal output with native Windows process access, Swift 6.4.4 and macOS SDK 27.3. |
-| Dynamic libraries, frameworks and resource bundles | Standalone unsigned and embedded products, static archives and compatible XCFramework slices. Versioned frameworks preserve relative symbolic links. Resource bundles may contain resources without executable code. |
+| Dynamic libraries, frameworks and resource bundles | Standalone unsigned and embedded products, static archives and compatible XCFramework slices. Swift libraries include architecture-specific module directories; `BUILD_LIBRARY_FOR_DISTRIBUTION = YES` emits textual module interfaces. Versioned frameworks preserve relative symbolic links. Resource bundles may contain resources without executable code. |
 | Application extensions | Desktop extension layout and runpaths. Classic PBX and JSON copy phases also support XPC services and login-item or Contents/Helpers applications. Nested code is signed before the main app. A helper can contain its own extension, helper or XPC service when declared by the project; the builder derives runpaths from each enclosing bundle. |
 | Desktop assets and icons | xactool macOS catalogs, desktop variants, ICNS and supported Icon Composer structures. Verify decoded images and runtime selection on macOS. |
 | AppKit interface documents | Supported keyed XIB graphs and modern storyboard packages for menus, window controllers, standalone view controllers, supported segue templates and external controller references. The compiler reports unsupported objects and relationships. |
 | Metal | Select the requested deployment triple. Probe the selected host tools before compiling. Use a compatible precompiled metallib where no native compiler is available. |
-| Universal output | FAT32 or FAT64 for two matching Mach-O slices. Static archives use LLVM lipo. Differing architecture-dependent resources and signed input slices are rejected. |
+| Universal output | FAT32 or FAT64 for two matching Mach-O slices. Static archives use the native FAT writer. Set `XAPP_LIPO` to select an existing compatible LLVM tool explicitly. Differing architecture-dependent resources and signed input slices are rejected. |
 | Signing | Unsigned, ad hoc or local identity with main and nested target entitlements. Secure timestamps require explicit opt-in. |
 
-Standalone Swift archive module distribution, comprehensive AppKit object coverage and controller relationships outside the verified forms require additional work. See the [integration fixtures](../crates/studio/tests/fixtures/macos/README.md) for executable SwiftUI, AppKit, localized package, asset and framework examples and the macOS validation procedure.
+Comprehensive AppKit object coverage and controller relationships outside the verified forms require additional work. See the [integration fixtures](../crates/studio/tests/fixtures/macos/README.md) for executable SwiftUI, AppKit, localized package, asset and framework examples and the macOS validation procedure.
 
 ## Classic Xcode and Xcode 27
 

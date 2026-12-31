@@ -112,3 +112,22 @@ the reference and exits with an error if runtime validation fails.
 Keep the captured files separate from the offline regression tests.
 Additional widgets and application extensions require separate
 integration fixtures.
+
+## Standalone Swift library
+
+The `SwiftLibrary/Library.xcodeproj` fixture exports a native static library
+and two architecture-specific Swift modules. Build it with an authorized SDK.
+
+```sh
+xapp-signer build crates/studio/tests/fixtures/macos/SwiftLibrary/Library.xcodeproj --target FixtureLibrary --configuration Release --triple universal-apple-macosx13.0 --sdk /path/to/MacOSX.sdk --output libFixtureLibrary.a --json
+```
+
+Keep `FixtureLibrary.swiftmodule` beside the archive. This directory also
+contains public and private module interfaces for the two architectures
+because the fixture enables `BUILD_LIBRARY_FOR_DISTRIBUTION`.
+On macOS, compile the authored consumer with a compatible Swift compiler.
+
+```sh
+xcrun swiftc -I . -L . -lFixtureLibrary crates/studio/tests/fixtures/macos/SwiftLibrary/Consumer.swift -o LibraryProbe
+./LibraryProbe
+```

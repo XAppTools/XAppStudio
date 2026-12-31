@@ -153,8 +153,11 @@ pub(super) fn build(plan: &Plan, app: &Path, args: &BuildArgs) -> Result<()> {
             let source = products.join(&name);
             crate::commands::build::verify_archive(&source, plan.app.destination)?;
             fs::copy(source, app.join(name))?;
+            desktop_swift_modules(&plan.app, app, products)?;
         } else if plan.app.dynamic_framework {
             desktop_framework(&plan.app, app, products)?;
+        } else if plan.app.dynamic_library {
+            desktop_swift_modules(&plan.app, app, products)?;
         } else if plan.app.resource_bundle {
             desktop_layout(app, &plan.app, &[])?;
         }
@@ -521,6 +524,20 @@ fn compile_target(
         }
         if let Some(flags) = target.flags.get("OTHER_SWIFT_FLAGS") {
             cmd.args(flags);
+        }
+        if target.destination.mac()
+            && (target.static_library || target.dynamic())
+            && resolve(&target.settings, "BUILD_LIBRARY_FOR_DISTRIBUTION", "NO")? == "YES"
+        {
+            ensure!(
+                !target.has_plugins(),
+                "BUILD_LIBRARY_FOR_DISTRIBUTION requires a directly compiled Swift module"
+            );
+            let module = &target.settings["PRODUCT_MODULE_NAME"];
+            file_name(module)?;
+            cmd.arg("-enable-library-evolution")
+                .arg("-emit-module-interface-path")
+                .arg(products.join(format!("{module}.swiftinterface")));
         }
         if let Some(v) = target.settings.get("SWIFT_VERSION") {
             cmd.arg("-swift-version").arg(v.trim_end_matches(".0"));
@@ -1014,14 +1031,32 @@ fn desktop_framework(target: &Target, dir: &Path, products: &Path) -> Result<()>
             )?;
         }
     }
+    desktop_swift_modules(target, &version_dir.join("Modules"), products)?;
+    if version_dir.join("Modules").is_dir() {
+        create_symlink(
+            Path::new("Versions/Current/Modules"),
+            &dir.join("Modules"),
+            true,
+        )?;
+    }
+    Ok(())
+}
+
+fn desktop_swift_modules(target: &Target, output: &Path, products: &Path) -> Result<()> {
     let module = &target.settings["PRODUCT_MODULE_NAME"];
+    file_name(module)?;
     let module_file = products.join(format!("{module}.swiftmodule"));
     if module_file.is_file() {
-        let modules = version_dir
-            .join("Modules")
-            .join(format!("{module}.swiftmodule"));
+        let modules = output.join(format!("{module}.swiftmodule"));
         fs::create_dir_all(&modules)?;
-        for extension in ["swiftmodule", "swiftdoc", "swiftsourceinfo"] {
+        for extension in [
+            "swiftmodule",
+            "swiftdoc",
+            "swiftsourceinfo",
+            "swiftinterface",
+            "private.swiftinterface",
+            "abi.json",
+        ] {
             let source = products.join(format!("{module}.{extension}"));
             if source.is_file() {
                 fs::copy(
@@ -1033,13 +1068,6 @@ fn desktop_framework(target: &Target, dir: &Path, products: &Path) -> Result<()>
                 )?;
             }
         }
-    }
-    if version_dir.join("Modules").is_dir() {
-        create_symlink(
-            Path::new("Versions/Current/Modules"),
-            &dir.join("Modules"),
-            true,
-        )?;
     }
     Ok(())
 }

@@ -1,0 +1,19 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    objectVersion = 56;
+    rootObject = 000000000000000000000001;
+    objects = {
+        000000000000000000000001 = { isa = PBXProject; targets = (000000000000000000000003,); mainGroup = 000000000000000000000002; buildConfigurationList = 000000000000000000000007; };
+        000000000000000000000002 = { isa = PBXGroup; children = (000000000000000000000004,000000000000000000000005,); sourceTree = "<group>"; };
+        000000000000000000000003 = { isa = PBXNativeTarget; name = FixtureLibrary; productType = "com.apple.product-type.library.static"; productReference = 000000000000000000000005; buildConfigurationList = 000000000000000000000008; buildPhases = (000000000000000000000009,); dependencies = (); };
+        000000000000000000000004 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
+        000000000000000000000005 = { isa = PBXFileReference; explicitFileType = archive.ar; path = libFixtureLibrary.a; sourceTree = BUILT_PRODUCTS_DIR; };
+        000000000000000000000006 = { isa = PBXBuildFile; fileRef = 000000000000000000000004; };
+        000000000000000000000007 = { isa = XCConfigurationList; buildConfigurations = (00000000000000000000000A,); defaultConfigurationName = Release; };
+        000000000000000000000008 = { isa = XCConfigurationList; buildConfigurations = (00000000000000000000000B,); defaultConfigurationName = Release; };
+        000000000000000000000009 = { isa = PBXSourcesBuildPhase; files = (000000000000000000000006,); buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; };
+        00000000000000000000000A = { isa = XCBuildConfiguration; name = Release; buildSettings = { SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 13.0; }; };
+        00000000000000000000000B = { isa = XCBuildConfiguration; name = Release; buildSettings = { PRODUCT_NAME = FixtureLibrary; PRODUCT_MODULE_NAME = FixtureLibrary; DEFINES_MODULE = YES; BUILD_LIBRARY_FOR_DISTRIBUTION = YES; SWIFT_VERSION = 5.0; }; };
+    };
+}

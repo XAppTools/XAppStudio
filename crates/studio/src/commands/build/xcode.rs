@@ -803,28 +803,50 @@ pub(super) fn compile(args: &BuildArgs, report: &mut serde_json::Value) -> Resul
             if plans[0].app.static_library {
                 let name = format!("lib{}.a", plans[0].app.product);
                 let archive = stage.path().join(&name);
-                let mut lipo =
-                    std::process::Command::new(super::tools::llvm("XAPP_LIPO", "llvm-lipo")?);
-                if fs::metadata(slices[0].join(&name))?
-                    .len()
-                    .saturating_add(fs::metadata(slices[1].join(&name))?.len())
-                    .saturating_add(32768)
-                    > u64::from(u32::MAX)
-                {
-                    lipo.arg("-fat64");
+                if std::env::var_os("XAPP_LIPO").is_some() {
+                    let mut lipo =
+                        std::process::Command::new(super::tools::llvm("XAPP_LIPO", "llvm-lipo")?);
+                    if fs::metadata(slices[0].join(&name))?
+                        .len()
+                        .saturating_add(fs::metadata(slices[1].join(&name))?.len())
+                        .saturating_add(32768)
+                        > u64::from(u32::MAX)
+                    {
+                        lipo.arg("-fat64");
+                    }
+                    super::run(
+                        lipo.arg("-create")
+                            .arg(slices[0].join(&name))
+                            .arg(slices[1].join(&name))
+                            .arg("-output")
+                            .arg(&archive),
+                        "Assemble universal macOS static archive",
+                    )?;
+                } else {
+                    let arm = fs::read(slices[0].join(&name))?;
+                    let intel = fs::read(slices[1].join(&name))?;
+                    apple_codesign::create_universal_macho(
+                        &mut fs::File::create(&archive)?,
+                        [arm.as_slice(), intel.as_slice()].into_iter(),
+                    )?;
                 }
-                super::run(
-                    lipo.arg("-create")
-                        .arg(slices[0].join(&name))
-                        .arg(slices[1].join(&name))
-                        .arg("-output")
-                        .arg(&archive),
-                    "Assemble universal macOS static archive",
-                )?;
                 for plan in &plans {
                     super::verify_archive(&archive, plan.app.destination)?;
                 }
                 fs::rename(archive, slices[0].join(format!("Universal-{name}")))?;
+                let module = format!(
+                    "{}.swiftmodule",
+                    plans[0].app.settings["PRODUCT_MODULE_NAME"]
+                );
+                let arm_modules = slices[0].join(&module);
+                let intel_modules = slices[1].join(&module);
+                ensure!(
+                    arm_modules.is_dir() == intel_modules.is_dir(),
+                    "Missing architecture-specific Swift module for {module}"
+                );
+                if arm_modules.is_dir() {
+                    super::macos::merge_universal(&arm_modules, &intel_modules)?;
+                }
             } else {
                 super::macos::merge_universal(&slices[0], &slices[1])?;
             }
@@ -873,7 +895,34 @@ pub(super) fn compile(args: &BuildArgs, report: &mut serde_json::Value) -> Resul
             } else {
                 slices[0].clone()
             };
-            tempfile::TempPath::try_from_path(source)?.persist_noclobber(&path)?;
+            let module = format!(
+                "{}.swiftmodule",
+                plans[0].app.settings["PRODUCT_MODULE_NAME"]
+            );
+            let modules = slices[0].join(&module);
+            if matches!(ext, "a" | "dylib") && modules.is_dir() {
+                let destination = path
+                    .parent()
+                    .context("Missing output folder")?
+                    .join(&module);
+                ensure!(
+                    !destination.try_exists()?,
+                    "Select an output directory without existing Swift modules: {}",
+                    destination.display()
+                );
+                let source = tempfile::TempPath::try_from_path(source)?;
+                tempfile::TempPath::try_from_path(modules)?.persist_noclobber(&destination)?;
+                if let Err(error) = source.persist_noclobber(&path) {
+                    fs::remove_dir_all(&destination)
+                        .context("Remove incomplete Swift module publication")?;
+                    return Err(error.into());
+                }
+                if !report.is_null() {
+                    report["swiftModuleDirectory"] = serde_json::json!(destination);
+                }
+            } else {
+                tempfile::TempPath::try_from_path(source)?.persist_noclobber(&path)?;
+            }
             return Ok(Product { kind: ext, path });
         }
         tempfile::TempPath::try_from_path(slices.remove(0))?.persist_noclobber(&path)?;

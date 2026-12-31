@@ -63,6 +63,7 @@ public struct BuildProduct: Decodable, Sendable {
     public let sdk: String?
     public let signing: String?
     public let signed: Bool?
+    public let swiftModuleDirectory: String?
     public var url: URL { URL(fileURLWithPath: path) }
     public var ipa: IPA? { kind == "ipa" ? IPA(url) : nil }
     public var macOSApplication: MacOSApplication? {
